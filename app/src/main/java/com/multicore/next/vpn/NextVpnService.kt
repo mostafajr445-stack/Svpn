@@ -1,0 +1,188 @@
+package com.multicore.next.vpn
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.github.shadowsocks.bg.Tun2proxy
+import com.multicore.next.core.MasterDnsRunner
+import com.multicore.next.core.MdnsConfig
+
+/**
+ * The one VPN service. A core (today Master DNS) offers a local SOCKS5 port; the TUN is bridged to
+ * it by tun2proxy, so the whole phone goes through the core. Runs in the `:vpn` process.
+ */
+class NextVpnService : VpnService() {
+
+    private val main = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    private var runner: MasterDnsRunner? = null
+    private var tun: ParcelFileDescriptor? = null
+    private var worker: Thread? = null
+    @Volatile private var generation = 0
+    @Volatile private var stopping = false
+
+    private var status = Status.IDLE
+    private var detail = ""
+    private var up = 0
+    private var down = 0
+    private val pending = ArrayList<String>()
+    private val beat = object : Runnable {
+        override fun run() { flush(); main.postDelayed(this, 2_000) }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> shutdown("")
+            ACTION_START -> {
+                val cfg = MdnsConfig.fromBundle(intent.getBundleExtra(EXTRA_CFG) ?: return START_NOT_STICKY)
+                startForegroundNow()
+                connect(cfg)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundNow() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
+        }
+        val n = NotificationCompat.Builder(this, CHANNEL)
+            .setContentTitle("MultiCore Next")
+            .setContentText("Master DNS")
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setOngoing(true)
+            .build()
+        ServiceCompat.startForeground(this, 1, n, 0x40000000 /* FOREGROUND_SERVICE_TYPE_SPECIAL_USE */)
+        main.removeCallbacks(beat)
+        main.post(beat)
+    }
+
+    // ── session ─────────────────────────────────────────────────────────────────────────────────
+
+    private fun connect(cfg: MdnsConfig) {
+        teardown()
+        val gen = ++generation
+        stopping = false
+        set(Status.CONNECTING, "راه‌اندازی هسته…", 0, 0)
+        worker = Thread({ session(cfg, gen) }, "next-session").also { it.start() }
+    }
+
+    private fun live(gen: Int) = gen == generation && !stopping
+
+    private fun session(cfg: MdnsConfig, gen: Int) {
+        try {
+            cfg.problem()?.let { error(it) }
+            val r = MasterDnsRunner(
+                this, cfg,
+                onLine = { line -> synchronized(pending) { pending += line } },
+                onResolvers = { u, d ->
+                    if (live(gen)) {
+                        up = u; down = d
+                        if (u > 0 && status != Status.CONNECTED) set(Status.CONNECTED, "", u, d) else publishNow()
+                    }
+                },
+                onExit = { code ->
+                    if (live(gen)) shutdown("هستهٔ Master DNS با کد $code بسته شد")
+                },
+            )
+            runner = r
+            r.start()
+            log("هسته اجرا شد · پروکسی محلی ${r.port}")
+            if (!r.awaitListening(30_000)) error("هسته پورت محلی را باز نکرد.")
+            if (!live(gen)) return
+            log("پورت محلی باز شد؛ ساخت تونل")
+
+            // Our own process (the core's DNS traffic) must stay OUTSIDE the tunnel, or it loops.
+            val t = Builder()
+                .setSession("MultiCore")
+                .setMtu(MTU)
+                .addAddress("10.0.0.2", 32)
+                .addRoute("0.0.0.0", 0)
+                .addAddress("fd00:1:2:3:4:5:6:2", 128)
+                .addRoute("::", 0)
+                .addDnsServer("1.1.1.1")
+                .addDisallowedApplication(packageName)
+                .establish() ?: error("اندروید تونل VPN را نساخت (مجوز VPN داده شده؟)")
+            tun = t
+            if (!live(gen)) return
+            set(Status.CONNECTING, "جست‌وجوی resolver سالم…", up, down)
+
+            val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, MTU.toChar(), 0, 0)
+            log("tun2proxy تمام شد (کد $rc)")
+            if (live(gen)) shutdown("تونل بسته شد (کد $rc)")
+        } catch (e: Throwable) {
+            if (live(gen)) shutdown(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private fun shutdown(error: String) {
+        stopping = true
+        generation++
+        teardown()
+        set(if (error.isEmpty()) Status.IDLE else Status.ERROR, error, 0, 0)
+        flush()
+        main.removeCallbacks(beat)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun teardown() = synchronized(lock) {
+        runCatching { Tun2proxy.stop() }
+        runner?.stop(); runner = null
+        runCatching { tun?.close() }; tun = null
+        up = 0; down = 0
+    }
+
+    // ── state out ───────────────────────────────────────────────────────────────────────────────
+
+    private fun log(line: String) = synchronized(pending) { pending += "» $line" }
+
+    private fun set(s: Status, d: String, u: Int, w: Int) {
+        status = s; detail = d; up = u; down = w
+        publishNow()
+    }
+
+    private fun publishNow() = flush()
+
+    private fun flush() {
+        val lines = synchronized(pending) { pending.toList().also { pending.clear() } }
+        VpnBus.publish(this, status, detail, up, down, lines)
+    }
+
+    override fun onRevoke() = shutdown("")
+
+    override fun onDestroy() {
+        stopping = true
+        teardown()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "com.multicore.next.START"
+        const val ACTION_STOP = "com.multicore.next.STOP"
+        const val EXTRA_CFG = "cfg"
+        private const val CHANNEL = "vpn"
+        private const val MTU = 1500
+
+        fun start(ctx: Context, cfg: MdnsConfig) {
+            ContextCompat.startForegroundService(
+                ctx,
+                Intent(ctx, NextVpnService::class.java).setAction(ACTION_START).putExtra(EXTRA_CFG, cfg.toBundle()),
+            )
+        }
+
+        fun stop(ctx: Context) {
+            ctx.startService(Intent(ctx, NextVpnService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}

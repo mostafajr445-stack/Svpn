@@ -24,17 +24,15 @@ import com.multicore.next.vpn.VpnBus
 
 private class CoreCard(val id: CoreId?, val title: String, val sub: String, val tone: Tone)
 
-private val CARDS = listOf(
+private val ALL_CARDS = listOf(
+    CoreCard(CoreId.PSIPHON, "Psiphon", "تونل Psiphon + پروکسی‌یاب", Tones.Lime),
+    CoreCard(CoreId.AETHER, "Aether", "WARP: MASQUE / WireGuard", Tones.Yellow),
+    CoreCard(CoreId.LANTERN, "Lantern", "پروکسی لنترن", Tones.Cyan),
     CoreCard(CoreId.MASTERDNS, "Master DNS", "تونل از راه DNS", Tones.Peach),
-    CoreCard(null, "Psiphon", "به‌زودی", Tones.Lime),
-    CoreCard(null, "Lantern", "به‌زودی", Tones.Cyan),
-    CoreCard(null, "WireGuard", "به‌زودی", Tones.Lilac),
-    CoreCard(null, "V2Ray", "به‌زودی", Tones.Blue),
-    CoreCard(null, "OpenVPN", "به‌زودی", Tones.Pink),
-    CoreCard(null, "Aether", "به‌زودی", Tones.Yellow),
-    CoreCard(null, "Windscribe", "به‌زودی", Tones.Green),
-    CoreCard(null, "Proton", "به‌زودی", Tones.Violet),
 )
+
+/** The cores this build carries (BuildConfig.CORES, set per product flavour). */
+private val CARDS = ALL_CARDS.filter { c -> com.multicore.next.BuildConfig.CORES.split(',').contains(c.id?.name?.lowercase()) }
 
 @Composable
 fun HomeScreen(onOpen: (CoreId) -> Unit) {

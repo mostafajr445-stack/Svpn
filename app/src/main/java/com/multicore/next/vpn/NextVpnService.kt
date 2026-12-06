@@ -9,11 +9,19 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.github.shadowsocks.bg.Tun2proxy
+import com.multicore.next.core.AetherConfig
+import com.multicore.next.core.AetherCore
+import com.multicore.next.core.CoreKind
+import com.multicore.next.core.PsiphonConfig
+import com.multicore.next.core.PsiphonCore
+import com.multicore.next.core.LanternCore
 import com.multicore.next.core.MasterDnsRunner
+import com.multicore.next.core.SocksCore
 import com.multicore.next.core.MdnsConfig
 
 /**
@@ -24,7 +32,7 @@ class NextVpnService : VpnService() {
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
-    private var runner: MasterDnsRunner? = null
+    private var runner: SocksCore? = null
     private var tun: ParcelFileDescriptor? = null
     private var worker: Thread? = null
     @Volatile private var generation = 0
@@ -43,22 +51,23 @@ class NextVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> shutdown("")
             ACTION_START -> {
-                val cfg = MdnsConfig.fromBundle(intent.getBundleExtra(EXTRA_CFG) ?: return START_NOT_STICKY)
-                startForegroundNow()
-                connect(cfg)
+                val kind = intent.getStringExtra(EXTRA_CORE) ?: CoreKind.MASTERDNS
+                val cfg = intent.getBundleExtra(EXTRA_CFG) ?: Bundle()
+                startForegroundNow(kind)
+                connect(kind, cfg)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundNow() {
+    private fun startForegroundNow(kind: String) {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
         }
         val n = NotificationCompat.Builder(this, CHANNEL)
             .setContentTitle("MultiCore Next")
-            .setContentText("Master DNS")
+            .setContentText(CoreKind.title(kind))
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .build()
@@ -69,32 +78,41 @@ class NextVpnService : VpnService() {
 
     // ── session ─────────────────────────────────────────────────────────────────────────────────
 
-    private fun connect(cfg: MdnsConfig) {
+    private fun connect(kind: String, cfg: Bundle) {
         teardown()
         val gen = ++generation
         stopping = false
         set(Status.CONNECTING, "راه‌اندازی هسته…", 0, 0)
-        worker = Thread({ session(cfg, gen) }, "next-session").also { it.start() }
+        worker = Thread({ session(kind, cfg, gen) }, "next-session").also { it.start() }
     }
 
     private fun live(gen: Int) = gen == generation && !stopping
 
-    private fun session(cfg: MdnsConfig, gen: Int) {
+    private fun session(kind: String, cfg: Bundle, gen: Int) {
         try {
-            cfg.problem()?.let { error(it) }
-            val r = MasterDnsRunner(
-                this, cfg,
-                onLine = { line -> synchronized(pending) { pending += line } },
-                onResolvers = { u, d ->
-                    if (live(gen)) {
-                        up = u; down = d
-                        if (u > 0 && status != Status.CONNECTED) set(Status.CONNECTED, "", u, d) else publishNow()
-                    }
-                },
-                onExit = { code ->
-                    if (live(gen)) shutdown("هستهٔ Master DNS با کد $code بسته شد")
-                },
-            )
+            val onLine = { line: String -> synchronized(pending) { pending += line }; Unit }
+            val name = CoreKind.title(kind)
+            val connectedNow = { if (live(gen) && status != Status.CONNECTED) set(Status.CONNECTED, "", 0, 0) }
+            val exited = { code: Int -> if (live(gen)) shutdown(if (code == -1 && kind == CoreKind.PSIPHON) "اتصال Psiphon برقرار نشد" else "هستهٔ $name با کد $code بسته شد") }
+            val r: SocksCore = when (kind) {
+                CoreKind.LANTERN -> LanternCore(this, onLine, onConnected = connectedNow, onExit = exited)
+                CoreKind.AETHER -> AetherCore(this, AetherConfig.fromBundle(cfg), onLine, onConnected = connectedNow, onExit = exited)
+                CoreKind.PSIPHON -> PsiphonCore(this, PsiphonConfig.fromBundle(cfg), { fd -> protect(fd) }, onLine, onConnected = connectedNow, onExit = exited)
+                else -> {
+                    val m = MdnsConfig.fromBundle(cfg)
+                    m.problem()?.let { error(it) }
+                    MasterDnsRunner(
+                        this, m, onLine,
+                        onResolvers = { u, d ->
+                            if (live(gen)) {
+                                up = u; down = d
+                                if (u > 0 && status != Status.CONNECTED) set(Status.CONNECTED, "", u, d) else publishNow()
+                            }
+                        },
+                        onExit = exited,
+                    )
+                }
+            }
             runner = r
             r.start()
             log("هسته اجرا شد · پروکسی محلی ${r.port}")
@@ -115,7 +133,16 @@ class NextVpnService : VpnService() {
                 .establish() ?: error("اندروید تونل VPN را نساخت (مجوز VPN داده شده؟)")
             tun = t
             if (!live(gen)) return
-            set(Status.CONNECTING, "جست‌وجوی resolver سالم…", up, down)
+            set(
+                Status.CONNECTING,
+                when (kind) {
+                    CoreKind.LANTERN -> "دریافت فهرست سرورها…"
+                    CoreKind.PSIPHON -> "پیدا کردن سرور Psiphon…"
+                    CoreKind.AETHER -> "جست‌وجوی سرور WARP…"
+                    else -> "جست‌وجوی resolver سالم…"
+                },
+                up, down,
+            )
 
             val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, MTU.toChar(), 0, 0)
             log("tun2proxy تمام شد (کد $rc)")
@@ -171,13 +198,14 @@ class NextVpnService : VpnService() {
         const val ACTION_START = "com.multicore.next.START"
         const val ACTION_STOP = "com.multicore.next.STOP"
         const val EXTRA_CFG = "cfg"
+        const val EXTRA_CORE = "core"
         private const val CHANNEL = "vpn"
         private const val MTU = 1500
 
-        fun start(ctx: Context, cfg: MdnsConfig) {
+        fun start(ctx: Context, kind: String, cfg: Bundle) {
             ContextCompat.startForegroundService(
                 ctx,
-                Intent(ctx, NextVpnService::class.java).setAction(ACTION_START).putExtra(EXTRA_CFG, cfg.toBundle()),
+                Intent(ctx, NextVpnService::class.java).setAction(ACTION_START).putExtra(EXTRA_CORE, kind).putExtra(EXTRA_CFG, cfg),
             )
         }
 

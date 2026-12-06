@@ -19,21 +19,21 @@ class MasterDnsRunner(
     private val onLine: (String) -> Unit,
     private val onResolvers: (up: Int, down: Int) -> Unit,
     private val onExit: (Int) -> Unit,
-) {
+) : SocksCore {
     @Volatile private var proc: Process? = null
     @Volatile private var stopping = false
     private val ups = HashSet<String>()
     private val downs = HashSet<String>()
 
     /** The local SOCKS port the client listens on. */
-    var port = 0
+    override var port = 0
         private set
 
-    val alive: Boolean
+    override val alive: Boolean
         get() = proc?.let { p -> runCatching { p.exitValue(); false }.getOrDefault(true) } ?: false
 
     /** Starts the client; throws with a message for the user when it cannot. */
-    fun start() {
+    override fun start() {
         val bin = File(ctx.applicationInfo.nativeLibraryDir, LIB)
         if (!bin.exists()) error("هستهٔ Master DNS (libmasterdns.so) در این نسخه نیست.")
         port = freePort(cfg.socksPort, -1)
@@ -63,7 +63,7 @@ class MasterDnsRunner(
     }
 
     /** Waits until the SOCKS port accepts connections. */
-    fun awaitListening(timeoutMs: Long): Boolean {
+    override fun awaitListening(timeoutMs: Long): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             if (!alive) return false
@@ -73,7 +73,7 @@ class MasterDnsRunner(
         return false
     }
 
-    fun stop() {
+    override fun stop() {
         val p = proc ?: return
         stopping = true
         proc = null

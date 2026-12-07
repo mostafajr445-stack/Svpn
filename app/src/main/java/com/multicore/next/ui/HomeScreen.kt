@@ -25,14 +25,25 @@ import com.multicore.next.vpn.VpnBus
 private class CoreCard(val id: CoreId?, val title: String, val sub: String, val tone: Tone)
 
 private val ALL_CARDS = listOf(
+    // Shipped cores: id set, gated per product flavour by BuildConfig.CORES.
     CoreCard(CoreId.PSIPHON, "Psiphon", "تونل Psiphon + پروکسی‌یاب", Tones.Lime),
     CoreCard(CoreId.AETHER, "Aether", "WARP: MASQUE / WireGuard", Tones.Yellow),
     CoreCard(CoreId.LANTERN, "Lantern", "پروکسی لنترن", Tones.Cyan),
     CoreCard(CoreId.MASTERDNS, "Master DNS", "تونل از راه DNS", Tones.Peach),
+    // Roadmap: not built yet (id == null). Always shown, never flavour-gated.
+    CoreCard(null, "WireGuard", "به‌زودی", Tones.Lilac),
+    CoreCard(null, "V2Ray", "به‌زودی", Tones.Blue),
+    CoreCard(null, "OpenVPN", "به‌زودی", Tones.Pink),
+    CoreCard(null, "Windscribe", "به‌زودی", Tones.Green),
+    CoreCard(null, "Proton", "به‌زودی", Tones.Violet),
 )
 
-/** The cores this build carries (BuildConfig.CORES, set per product flavour). */
-private val CARDS = ALL_CARDS.filter { c -> com.multicore.next.BuildConfig.CORES.split(',').contains(c.id?.name?.lowercase()) }
+/** The cores this build carries (BuildConfig.CORES, set per product flavour).
+ *  A card with no id is roadmap-only, so it is always shown. */
+private val CARDS = ALL_CARDS.filter { c ->
+    val id = c.id ?: return@filter true
+    com.multicore.next.BuildConfig.CORES.split(',').contains(id.name.lowercase())
+}
 
 @Composable
 fun HomeScreen(onOpen: (CoreId) -> Unit) {

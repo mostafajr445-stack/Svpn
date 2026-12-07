@@ -8,7 +8,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.core.content.ContextCompat
+import com.multicore.next.core.CoreKind
 import com.multicore.next.core.MdnsConfig
 import com.multicore.next.ui.App
 import com.multicore.next.ui.NextTheme
@@ -18,11 +20,12 @@ import com.multicore.next.vpn.VpnBus
 class MainActivity : ComponentActivity() {
 
     private var pendingCfg: MdnsConfig? = null
+    private var pendingKind: String = CoreKind.MASTERDNS
 
     private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val cfg = pendingCfg ?: return@registerForActivityResult
         pendingCfg = null
-        if (it.resultCode == RESULT_OK) launch(cfg) else VpnBus.local(com.multicore.next.vpn.Status.ERROR, "مجوز VPN داده نشد.")
+        if (it.resultCode == RESULT_OK) launch(pendingKind, cfg) else VpnBus.local(com.multicore.next.vpn.Status.ERROR, "مجوز VPN داده نشد.")
     }
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -33,18 +36,24 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
-            NextTheme { App(onConnect = ::connect, onDisconnect = { NextVpnService.stop(this) }) }
+            NextTheme {
+                // The page colour follows the theme (light or dark), never a fixed black window.
+                androidx.compose.material3.Surface(
+                    modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                ) { App(onConnect = { kind, cfg -> connect(kind, cfg) }, onDisconnect = { NextVpnService.stop(this) }) }
+            }
         }
     }
 
     /** Asks for the VPN permission when needed, then starts the service. */
-    private fun connect(cfg: MdnsConfig) {
+    private fun connect(kind: String, cfg: MdnsConfig) {
         val ask = VpnService.prepare(this)
-        if (ask == null) launch(cfg) else { pendingCfg = cfg; vpnPermission.launch(ask) }
+        if (ask == null) launch(kind, cfg) else { pendingKind = kind; pendingCfg = cfg; vpnPermission.launch(ask) }
     }
 
-    private fun launch(cfg: MdnsConfig) {
+    private fun launch(kind: String, cfg: MdnsConfig) {
         VpnBus.begin()
-        NextVpnService.start(this, cfg)
+        NextVpnService.start(this, kind, cfg)
     }
 }

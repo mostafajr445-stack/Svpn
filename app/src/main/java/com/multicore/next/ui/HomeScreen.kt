@@ -27,7 +27,7 @@ private class CoreCard(val id: CoreId?, val title: String, val sub: String, val 
 private val CARDS = listOf(
     CoreCard(CoreId.MASTERDNS, "Master DNS", "تونل از راه DNS", Tones.Peach),
     CoreCard(null, "Psiphon", "به‌زودی", Tones.Lime),
-    CoreCard(null, "Lantern", "به‌زودی", Tones.Cyan),
+    CoreCard(CoreId.LANTERN, "Lantern", "پروکسی لنترن", Tones.Cyan),
     CoreCard(null, "WireGuard", "به‌زودی", Tones.Lilac),
     CoreCard(null, "V2Ray", "به‌زودی", Tones.Blue),
     CoreCard(null, "OpenVPN", "به‌زودی", Tones.Pink),

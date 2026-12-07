@@ -9,11 +9,15 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.github.shadowsocks.bg.Tun2proxy
+import com.multicore.next.core.CoreKind
+import com.multicore.next.core.LanternCore
 import com.multicore.next.core.MasterDnsRunner
+import com.multicore.next.core.SocksCore
 import com.multicore.next.core.MdnsConfig
 
 /**
@@ -24,7 +28,7 @@ class NextVpnService : VpnService() {
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
-    private var runner: MasterDnsRunner? = null
+    private var runner: SocksCore? = null
     private var tun: ParcelFileDescriptor? = null
     private var worker: Thread? = null
     @Volatile private var generation = 0
@@ -43,22 +47,23 @@ class NextVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> shutdown("")
             ACTION_START -> {
-                val cfg = MdnsConfig.fromBundle(intent.getBundleExtra(EXTRA_CFG) ?: return START_NOT_STICKY)
-                startForegroundNow()
-                connect(cfg)
+                val kind = intent.getStringExtra(EXTRA_CORE) ?: CoreKind.MASTERDNS
+                val cfg = MdnsConfig.fromBundle(intent.getBundleExtra(EXTRA_CFG) ?: Bundle())
+                startForegroundNow(kind)
+                connect(kind, cfg)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundNow() {
+    private fun startForegroundNow(kind: String) {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
         }
         val n = NotificationCompat.Builder(this, CHANNEL)
             .setContentTitle("MultiCore Next")
-            .setContentText("Master DNS")
+            .setContentText(if (kind == CoreKind.LANTERN) "Lantern" else "Master DNS")
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .build()
@@ -69,32 +74,38 @@ class NextVpnService : VpnService() {
 
     // ── session ─────────────────────────────────────────────────────────────────────────────────
 
-    private fun connect(cfg: MdnsConfig) {
+    private fun connect(kind: String, cfg: MdnsConfig) {
         teardown()
         val gen = ++generation
         stopping = false
         set(Status.CONNECTING, "راه‌اندازی هسته…", 0, 0)
-        worker = Thread({ session(cfg, gen) }, "next-session").also { it.start() }
+        worker = Thread({ session(kind, cfg, gen) }, "next-session").also { it.start() }
     }
 
     private fun live(gen: Int) = gen == generation && !stopping
 
-    private fun session(cfg: MdnsConfig, gen: Int) {
+    private fun session(kind: String, cfg: MdnsConfig, gen: Int) {
         try {
-            cfg.problem()?.let { error(it) }
-            val r = MasterDnsRunner(
-                this, cfg,
-                onLine = { line -> synchronized(pending) { pending += line } },
-                onResolvers = { u, d ->
-                    if (live(gen)) {
-                        up = u; down = d
-                        if (u > 0 && status != Status.CONNECTED) set(Status.CONNECTED, "", u, d) else publishNow()
-                    }
-                },
-                onExit = { code ->
-                    if (live(gen)) shutdown("هستهٔ Master DNS با کد $code بسته شد")
-                },
-            )
+            val onLine = { line: String -> synchronized(pending) { pending += line }; Unit }
+            val r: SocksCore = if (kind == CoreKind.LANTERN) {
+                LanternCore(
+                    this, onLine,
+                    onConnected = { if (live(gen) && status != Status.CONNECTED) set(Status.CONNECTED, "", 0, 0) },
+                    onExit = { code -> if (live(gen)) shutdown("هستهٔ Lantern با کد $code بسته شد") },
+                )
+            } else {
+                cfg.problem()?.let { error(it) }
+                MasterDnsRunner(
+                    this, cfg, onLine,
+                    onResolvers = { u, d ->
+                        if (live(gen)) {
+                            up = u; down = d
+                            if (u > 0 && status != Status.CONNECTED) set(Status.CONNECTED, "", u, d) else publishNow()
+                        }
+                    },
+                    onExit = { code -> if (live(gen)) shutdown("هستهٔ Master DNS با کد $code بسته شد") },
+                )
+            }
             runner = r
             r.start()
             log("هسته اجرا شد · پروکسی محلی ${r.port}")
@@ -115,7 +126,7 @@ class NextVpnService : VpnService() {
                 .establish() ?: error("اندروید تونل VPN را نساخت (مجوز VPN داده شده؟)")
             tun = t
             if (!live(gen)) return
-            set(Status.CONNECTING, "جست‌وجوی resolver سالم…", up, down)
+            set(Status.CONNECTING, if (kind == CoreKind.LANTERN) "دریافت فهرست سرورها…" else "جست‌وجوی resolver سالم…", up, down)
 
             val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, MTU.toChar(), 0, 0)
             log("tun2proxy تمام شد (کد $rc)")
@@ -171,13 +182,14 @@ class NextVpnService : VpnService() {
         const val ACTION_START = "com.multicore.next.START"
         const val ACTION_STOP = "com.multicore.next.STOP"
         const val EXTRA_CFG = "cfg"
+        const val EXTRA_CORE = "core"
         private const val CHANNEL = "vpn"
         private const val MTU = 1500
 
-        fun start(ctx: Context, cfg: MdnsConfig) {
+        fun start(ctx: Context, kind: String, cfg: MdnsConfig) {
             ContextCompat.startForegroundService(
                 ctx,
-                Intent(ctx, NextVpnService::class.java).setAction(ACTION_START).putExtra(EXTRA_CFG, cfg.toBundle()),
+                Intent(ctx, NextVpnService::class.java).setAction(ACTION_START).putExtra(EXTRA_CORE, kind).putExtra(EXTRA_CFG, cfg.toBundle()),
             )
         }
 

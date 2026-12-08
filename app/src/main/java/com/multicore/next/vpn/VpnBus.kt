@@ -15,6 +15,8 @@ enum class Status { IDLE, CONNECTING, CONNECTED, ERROR }
 data class UiState(
     val status: Status = Status.IDLE,
     val detail: String = "",
+    /** Lower-case core name from [com.multicore.next.core.CoreKind], empty while no session is live. */
+    val core: String = "",
     val upResolvers: Int = 0,
     val downResolvers: Int = 0,
     val log: List<String> = emptyList(),
@@ -36,10 +38,10 @@ object VpnBus {
 
     // ── VPN process ─────────────────────────────────────────────────────────────────────────────
 
-    fun publish(ctx: Context, s: Status, detail: String, up: Int, down: Int, lines: List<String> = emptyList()) {
+    fun publish(ctx: Context, s: Status, detail: String, core: String, up: Int, down: Int, lines: List<String> = emptyList()) {
         ctx.sendBroadcast(
             Intent(ACTION).setPackage(ctx.packageName)
-                .putExtra("s", s.name).putExtra("d", detail)
+                .putExtra("s", s.name).putExtra("d", detail).putExtra("k", core)
                 .putExtra("u", up).putExtra("w", down)
                 .putExtra("l", lines.toTypedArray()),
         )
@@ -58,6 +60,7 @@ object VpnBus {
                 _state.update {
                     it.copy(
                         status = st, detail = i.getStringExtra("d").orEmpty(),
+                        core = i.getStringExtra("k").orEmpty(),
                         upResolvers = i.getIntExtra("u", 0), downResolvers = i.getIntExtra("w", 0),
                         log = (it.log + lines).takeLast(MAX_LOG),
                     )
@@ -70,14 +73,14 @@ object VpnBus {
     fun checkAlive() {
         val s = _state.value
         if (s.status != Status.IDLE && s.status != Status.ERROR && SystemClock.elapsedRealtime() - lastBeat > 7_000) {
-            _state.update { it.copy(status = Status.IDLE, detail = "") }
+            _state.update { it.copy(status = Status.IDLE, detail = "", core = "") }
         }
     }
 
     /** The user pressed connect: the page shows it at once, before the service has said anything. */
-    fun begin() {
+    fun begin(core: String = "") {
         lastBeat = SystemClock.elapsedRealtime()
-        _state.value = UiState(status = Status.CONNECTING, detail = "\u0622\u0645\u0627\u062f\u0647\u200c\u0633\u0627\u0632\u06cc\u2026")
+        _state.value = UiState(status = Status.CONNECTING, detail = "\u0622\u0645\u0627\u062f\u0647\u200c\u0633\u0627\u0632\u06cc\u2026", core = core)
     }
 
     fun clearLog() = _state.update { it.copy(log = emptyList()) }

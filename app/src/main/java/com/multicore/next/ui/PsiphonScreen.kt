@@ -55,11 +55,11 @@ fun PsiphonScreen(onBack: () -> Unit, onConnect: (PsiphonConfig) -> Unit, onDisc
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-            TextButton(onClick = onBack) { Text("‹ بازگشت") }
+            BackBar(onBack)
             Text("Psiphon", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Gap()
             CoreHero(
-                Tones.Lime, st.status, note.ifBlank { st.detail }, running,
+                Tones.Psiphon, st.status, note.ifBlank { st.detail }, running,
                 onToggle = {
                     note = ""
                     if (running) onDisconnect() else {
@@ -87,24 +87,24 @@ fun PsiphonScreen(onBack: () -> Unit, onConnect: (PsiphonConfig) -> Unit, onDisc
             }
 
             SectionLabel("پروکسی‌یاب")
-            TonedCard(Tones.Peach, Modifier.fillMaxWidth()) {
+            TonedCard(Tones.Psiphon, Modifier.fillMaxWidth()) {
                 Column {
                     Text(
                         if (fs.running) fs.phase else if (fs.found.isEmpty()) "هنوز پروکسی‌ای پیدا نشده" else "${fs.found.size} پروکسی سالم در ${countries.size} کشور",
-                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Tones.Peach.ink,
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Tones.Psiphon.ink,
                     )
                     if (fs.running && fs.total > 0) {
-                        Text("${fs.tested} از ${fs.total} آزمایش شد · ${fs.ok} سالم", fontSize = 13.sp, color = Tones.Peach.ink)
+                        Text("${fs.tested} از ${fs.total} آزمایش شد · ${fs.ok} سالم", fontSize = 13.sp, color = Tones.Psiphon.ink)
                     } else if (fs.updatedAt > 0) {
                         Text(
                             "آخرین جست‌وجو: " + java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.US).format(java.util.Date(fs.updatedAt)),
-                            fontSize = 12.sp, color = Tones.Peach.ink.copy(alpha = 0.8f),
+                            fontSize = 12.sp, color = Tones.Psiphon.ink.copy(alpha = 0.8f),
                         )
                     }
                     Gap()
                     Button(
                         onClick = { if (fs.running) ProxyFinder.cancel() else ProxyFinder.start(ctx) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Tones.Peach.ink, contentColor = Tones.Peach.bg),
+                        colors = ButtonDefaults.buttonColors(containerColor = Tones.Psiphon.ink, contentColor = Tones.Psiphon.bg),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(if (fs.running) "توقف" else "جست‌وجوی پروکسی (روی خط شما)") }
                 }

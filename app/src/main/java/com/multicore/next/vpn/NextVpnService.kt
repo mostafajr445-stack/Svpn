@@ -40,6 +40,7 @@ class NextVpnService : VpnService() {
 
     private var status = Status.IDLE
     private var detail = ""
+    private var core = ""
     private var up = 0
     private var down = 0
     private val pending = ArrayList<String>()
@@ -66,7 +67,7 @@ class NextVpnService : VpnService() {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
         }
         val n = NotificationCompat.Builder(this, CHANNEL)
-            .setContentTitle("MultiCore Next")
+            .setContentTitle("Svpn")
             .setContentText(CoreKind.title(kind))
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
@@ -82,6 +83,7 @@ class NextVpnService : VpnService() {
         teardown()
         val gen = ++generation
         stopping = false
+        core = kind
         set(Status.CONNECTING, "راه‌اندازی هسته…", 0, 0)
         worker = Thread({ session(kind, cfg, gen) }, "next-session").also { it.start() }
     }
@@ -122,7 +124,7 @@ class NextVpnService : VpnService() {
 
             // Our own process (the core's DNS traffic) must stay OUTSIDE the tunnel, or it loops.
             val t = Builder()
-                .setSession("MultiCore")
+                .setSession("Svpn")
                 .setMtu(MTU)
                 .addAddress("10.0.0.2", 32)
                 .addRoute("0.0.0.0", 0)
@@ -156,6 +158,7 @@ class NextVpnService : VpnService() {
         stopping = true
         generation++
         teardown()
+        if (error.isEmpty()) core = ""
         set(if (error.isEmpty()) Status.IDLE else Status.ERROR, error, 0, 0)
         flush()
         main.removeCallbacks(beat)
@@ -183,7 +186,7 @@ class NextVpnService : VpnService() {
 
     private fun flush() {
         val lines = synchronized(pending) { pending.toList().also { pending.clear() } }
-        VpnBus.publish(this, status, detail, up, down, lines)
+        VpnBus.publish(this, status, detail, core, up, down, lines)
     }
 
     override fun onRevoke() = shutdown("")

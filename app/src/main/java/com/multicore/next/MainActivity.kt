@@ -40,7 +40,14 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.material3.Surface(
                     modifier = androidx.compose.ui.Modifier.fillMaxSize(),
                     color = androidx.compose.material3.MaterialTheme.colorScheme.background,
-                ) { App(onConnect = { kind, cfg -> connect(kind, cfg) }, onDisconnect = { NextVpnService.stop(this) }) }
+                ) {
+                    // Every string in this app is Persian, so the layout is RTL whatever the device locale says.
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl,
+                    ) {
+                        App(onConnect = { kind, cfg -> connect(kind, cfg) }, onDisconnect = { NextVpnService.stop(this) })
+                    }
+                }
             }
         }
     }
@@ -52,7 +59,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launch(kind: String, cfg: Bundle) {
-        VpnBus.begin()
+        VpnBus.begin(kind)
         NextVpnService.start(this, kind, cfg)
     }
 }

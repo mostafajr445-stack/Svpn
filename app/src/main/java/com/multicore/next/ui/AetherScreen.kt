@@ -39,10 +39,10 @@ fun AetherScreen(onBack: () -> Unit, onConnect: (AetherConfig) -> Unit, onDiscon
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-            TextButton(onClick = onBack) { Text("‹ بازگشت") }
+            BackBar(onBack)
             Text("Aether", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Gap()
-            CoreHero(Tones.Yellow, st.status, st.detail, running, onToggle = { if (running) onDisconnect() else onConnect(cfg) })
+            CoreHero(Tones.Aether, st.status, st.detail, running, onToggle = { if (running) onDisconnect() else onConnect(cfg) })
 
             SectionLabel("پروتکل")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

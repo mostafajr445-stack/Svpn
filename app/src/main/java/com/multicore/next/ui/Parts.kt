@@ -1,6 +1,7 @@
 package com.multicore.next.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,22 +16,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.multicore.next.vpn.Status
 
-/** A rounded, tinted block: the building piece of every screen. */
+/** An enamel plate in one line's hue: tinted ground, its route colour as a full border. */
 @Composable
 fun TonedCard(tone: Tone, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val base = modifier.clip(RoundedCornerShape(28.dp)).background(tone.bg)
-    Box(if (onClick != null) base.clickable(onClick = onClick) else base) {
+    val shape = RoundedCornerShape(16.dp)
+    var base = modifier.clip(shape).background(tone.bg)
+    if (onClick != null) base = base.clickable(onClick = onClick)
+    Box(base.border(1.5.dp, tone.line, shape)) {
         Box(Modifier.padding(18.dp)) { content() }
     }
 }
@@ -41,28 +49,6 @@ fun SectionLabel(text: String) {
         text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp),
     )
-}
-
-/** The status dot + words used on the home screen and in the core pages. */
-@Composable
-fun StatusLine(status: Status, detail: String) {
-    val (label, dot) = when (status) {
-        Status.IDLE -> "قطع" to MaterialTheme.colorScheme.onSurfaceVariant
-        Status.CONNECTING -> "در حال اتصال" to Tones.Yellow.bg
-        Status.CONNECTED -> "وصل" to Tones.Lime.bg
-        Status.ERROR -> "خطا" to MaterialTheme.colorScheme.error
-    }
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
-            Spacer(Modifier.size(8.dp))
-            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-        }
-        if (detail.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
 }
 
 /** A small tappable choice, one of a row. */
@@ -77,6 +63,18 @@ fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 fun Gap(h: Int = 12) = Spacer(Modifier.height(h.dp))
+
+/** The visible twin of the system Back gesture; mirrored because every string here is Persian. */
+@Composable
+fun BackBar(onBack: () -> Unit) {
+    IconButton(onClick = onBack) {
+        Icon(
+            Icons.Filled.ArrowBack,
+            contentDescription = "بازگشت",
+            modifier = Modifier.graphicsLayer(scaleX = -1f),
+        )
+    }
+}
 
 @Composable
 fun FullRow(content: @Composable () -> Unit) {
@@ -93,7 +91,7 @@ fun CoreHero(
     onToggle: () -> Unit,
     extra: String = "",
 ) {
-    val t = if (status == Status.ERROR) Tones.Pink else tone
+    val t = if (status == Status.ERROR) Tones.Error else tone
     TonedCard(t, Modifier.fillMaxWidth()) {
         Column {
             Text(

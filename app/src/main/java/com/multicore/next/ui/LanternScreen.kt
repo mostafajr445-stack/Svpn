@@ -38,11 +38,11 @@ fun LanternScreen(onBack: () -> Unit, onConnect: () -> Unit, onDisconnect: () ->
     val ctx = LocalContext.current
     val st by VpnBus.state.collectAsState()
     val running = st.status == Status.CONNECTING || st.status == Status.CONNECTED
-    val tone = if (st.status == Status.ERROR) Tones.Pink else Tones.Cyan
+    val tone = if (st.status == Status.ERROR) Tones.Error else Tones.Lantern
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-            TextButton(onClick = onBack) { Text("‹ بازگشت") }
+            BackBar(onBack)
             Text("Lantern", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Gap()
             TonedCard(tone, Modifier.fillMaxWidth()) {

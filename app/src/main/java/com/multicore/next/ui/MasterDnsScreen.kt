@@ -57,25 +57,25 @@ fun MasterDnsScreen(onBack: () -> Unit, onConnect: (MdnsConfig) -> Unit, onDisco
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("‹ بازگشت") }
+                BackBar(onBack)
             }
             Text("Master DNS", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Gap()
 
-            TonedCard(if (st.status == Status.ERROR) Tones.Pink else Tones.Peach, Modifier.fillMaxWidth()) {
+            TonedCard(if (st.status == Status.ERROR) Tones.Error else Tones.MasterDns, Modifier.fillMaxWidth()) {
                 Column {
                     Text(
                         when (st.status) {
                             Status.IDLE -> "قطع"; Status.CONNECTING -> "در حال اتصال…"
                             Status.CONNECTED -> "وصل"; Status.ERROR -> "خطا"
                         },
-                        fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Tones.Peach.ink,
+                        fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Tones.MasterDns.ink,
                     )
-                    if (st.detail.isNotBlank()) Text(st.detail, fontSize = 13.sp, color = Tones.Peach.ink)
+                    if (st.detail.isNotBlank()) Text(st.detail, fontSize = 13.sp, color = Tones.MasterDns.ink)
                     if (running || st.upResolvers + st.downResolvers > 0) {
                         Text(
                             "resolver سالم: ${st.upResolvers} · ناسالم: ${st.downResolvers}",
-                            fontSize = 13.sp, color = Tones.Peach.ink.copy(alpha = 0.8f),
+                            fontSize = 13.sp, color = Tones.MasterDns.ink.copy(alpha = 0.8f),
                         )
                     }
                     Gap()
@@ -86,7 +86,7 @@ fun MasterDnsScreen(onBack: () -> Unit, onConnect: (MdnsConfig) -> Unit, onDisco
                                 if (p != null) VpnBus.local(Status.ERROR, p) else onConnect(cfg)
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Tones.Peach.ink, contentColor = Tones.Peach.bg),
+                        colors = ButtonDefaults.buttonColors(containerColor = Tones.MasterDns.ink, contentColor = Tones.MasterDns.bg),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(if (running) "قطع اتصال" else "اتصال") }
                 }

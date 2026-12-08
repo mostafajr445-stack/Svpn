@@ -24,6 +24,6 @@ fun App(onConnect: (String, android.os.Bundle) -> Unit, onDisconnect: () -> Unit
         CoreId.LANTERN.name -> LanternScreen(onBack = { open = null }, onConnect = { onConnect(CoreKind.LANTERN, android.os.Bundle()) }, onDisconnect = onDisconnect)
         CoreId.PSIPHON.name -> PsiphonScreen(onBack = { open = null }, onConnect = { onConnect(CoreKind.PSIPHON, it.toBundle()) }, onDisconnect = onDisconnect)
         CoreId.AETHER.name -> AetherScreen(onBack = { open = null }, onConnect = { onConnect(CoreKind.AETHER, it.toBundle()) }, onDisconnect = onDisconnect)
-        else -> HomeScreen(onOpen = { open = it.name })
+        else -> HomeScreen(onOpen = { open = it.name }, onDisconnect = onDisconnect)
     }
 }

@@ -1,0 +1,61 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+android
+
+## Users
+
+Persian-speaking users in Iran, on mobile data or filtered home broadband, who open the app to reach blocked sites quickly and then leave it running for hours.
+
+## Product Purpose
+
+Svpn is a multi-core VPN for Android: one VPN service that runs any of several independent circumvention cores behind a single TUN device. Success is a tunnel that comes up in seconds, stays up unattended, and whose state is readable at a glance.
+
+## Positioning
+
+Four different circumvention mechanisms — Master DNS, Lantern, Psiphon and Aether (WARP) — behind one service and one TUN bridge, selectable per session, instead of four separate apps. A core only has to expose a local SOCKS5 port; tun2proxy does the rest.
+
+## Operating Context
+
+- The app is sideloaded as an APK, not installed from a store.
+- Censors change behavior often; a core that fails must be switchable in two taps without reinstalling.
+- The interface is Persian and right-to-left.
+- The app runs for long periods in the background behind Android's VPN service notification.
+
+## Capabilities and Constraints
+
+- Four shipped cores: Master DNS, Lantern, Psiphon, Aether (WARP: MASQUE / WireGuard). Five more appear as به‌زودی roadmap cards: WireGuard, V2Ray, OpenVPN, Windscribe, Proton.
+- Architecture: one `NextVpnService` in a `:vpn` process dispatches on core id; every core implements `SocksCore` (a local SOCKS5 port) and `Tun2proxy` bridges the TUN to it.
+- arm64-v8a only; minSdk 24, targetSdk 34, compileSdk 36.
+- Two product flavours: `lite` (Psiphon + Aether, strips the masterdns/lantern libs) and `full` (all four).
+- One fixed release signing key (`app/multicore-release.jks`) so every APK installs over the previous one.
+- Built by GitHub Actions (`.github/workflows/build.yml`); the repo carries no Gradle wrapper.
+- Open decision: `liblantern.so` exists nowhere — not in git history, not upstream, not in any published store channel — so the Lantern core fails on connect until a binary is built.
+
+## Brand Commitments
+
+- The app ships under the name **Svpn**: launcher label, notification title and About text. `strings.xml` `app_name` currently reads "MultiCore Next" and must change.
+- All user-facing copy is Persian and right-to-left; preserve it.
+
+## Evidence on Hand
+
+- Source: `app/src/main/java/com/multicore/next/` (~2140 lines of Kotlin).
+- Native: `libmasterdns.so`, `libaether.so`, `libtun2proxy.so` in `jniLibs/arm64-v8a/`; `app/libs/psiphontunnel-arm64.aar`.
+- No `liblantern.so` exists anywhere reachable. Its absence must not be papered over with invented capability.
+- No PRODUCT.md, DESIGN.md or screenshots existed before this run.
+
+## Product Principles
+
+1. One service, many cores: a core is a replaceable part behind a fixed interface, never a fork of the app.
+2. Fail visibly, switch fast: a core that cannot start says so in Persian and the user moves to another in two taps.
+3. Unattended is the normal state: the tunnel must survive hours without interaction.
+4. Small where it counts: the lite build stays small by carrying only the cores it ships.
+5. Never break an upgrade: the fixed signing key and the arm64-only target are load-bearing.
+
+## Accessibility & Inclusion
+
+- Right-to-left Persian must render correctly everywhere, including mixed Latin technical strings (ports, IPs, core names).
+- Connection state must be readable at a glance, including outdoors.

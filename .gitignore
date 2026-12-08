@@ -3,3 +3,6 @@ build/
 *.iml
 local.properties
 .idea/
+
+# radiance clone used by native/lantern/build.sh
+native/lantern/.work/

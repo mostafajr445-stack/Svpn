@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Lantern's client backend (liblantern.so, pure Go) as a child process: a local SOCKS5/HTTP proxy.
- * It prints its state as `[lantern] ...` lines: `listening`, `config N`, `proxy ok`, `exit ...`.
+ * It prints its state as `[lantern] ...` lines: `listening`, `proxy ok`, `error ...`, `exit N`.
  * Its stdin is held open (`-control`): when it closes, the core exits by itself, so a killed app
  * never leaves a core holding the port.
  */
@@ -46,7 +46,8 @@ class LanternCore(
             add("-http"); add("127.0.0.1:$HTTP_PORT")
             add("-configdir"); add(dir.absolutePath)
             add("-control")
-            // Go has no resolv.conf on Android: it must be told the network's own resolvers.
+            // Part of the upstream flag set; svpnlantern's novpn box resolves through
+            // radiance's own DNS servers, so these are only accepted, not applied.
             add("-sysdns"); add(dns.joinToString(","))
             add("-localdns"); add(dns.firstOrNull { !it.startsWith("[") } ?: dns.first())
         }

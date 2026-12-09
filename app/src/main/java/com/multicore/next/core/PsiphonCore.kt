@@ -24,11 +24,52 @@ data class PsiphonConfig(
             b.getString("region", ""), b.getStringArray("proxies")?.toList().orEmpty(),
         )
 
-        /** Countries Psiphon has servers in (the exit choice). */
+        /** Countries Psiphon has servers in (the exit choice). Fallback only — see [shippedRegions]. */
         val REGIONS = listOf(
             "AT", "AU", "BE", "BG", "BR", "CA", "CH", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "HU",
             "ID", "IE", "IN", "IT", "JP", "LV", "NL", "NO", "PL", "RO", "RS", "SE", "SG", "SK", "US",
         )
+
+        /** What the shipped entry list really carries: how many servers per exit country, decoded once. */
+        data class Shipped(val servers: Int, val regions: List<Pair<String, Int>>)
+
+        private var shippedCache: Shipped? = null
+
+        fun shippedRegions(ctx: Context): Shipped {
+            shippedCache?.let { return it }
+            val counts = LinkedHashMap<String, Int>()
+            var servers = 0
+            runCatching {
+                val text = ctx.assets.open("server_entries.txt").bufferedReader().use { it.readText() }
+                val region = Regex("\"region\":\"([A-Z]{2})\"")
+                for (token in text.split(WHITESPACE)) {
+                    if (token.isEmpty()) continue
+                    val entry = unhex(token) ?: continue
+                    val found = region.find(entry) ?: continue
+                    servers++
+                    val cc = found.groupValues[1]
+                    counts[cc] = (counts[cc] ?: 0) + 1
+                }
+            }
+            val out = Shipped(servers, counts.entries.sortedByDescending { it.value }.map { it.key to it.value })
+            shippedCache = out
+            return out
+        }
+
+        /** Each line of the entries file is the hex of one server entry; null when it is not. */
+        private fun unhex(s: String): String? {
+            if (s.length % 2 != 0) return null
+            val bytes = ByteArray(s.length / 2)
+            for (i in bytes.indices) {
+                val hi = Character.digit(s[i * 2], 16)
+                val lo = Character.digit(s[i * 2 + 1], 16)
+                if (hi < 0 || lo < 0) return null
+                bytes[i] = ((hi shl 4) or lo).toByte()
+            }
+            return String(bytes, Charsets.UTF_8)
+        }
+
+        private val WHITESPACE = Regex("\\s+")
     }
 }
 

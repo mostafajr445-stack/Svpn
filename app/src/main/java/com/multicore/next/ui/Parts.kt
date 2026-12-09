@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -91,26 +92,46 @@ fun CoreHero(
     onToggle: () -> Unit,
     extra: String = "",
 ) {
-    val t = if (status == Status.ERROR) Tones.Error else tone
-    TonedCard(t, Modifier.fillMaxWidth()) {
-        Column {
-            Text(
-                when (status) {
-                    Status.IDLE -> "قطع"
-                    Status.CONNECTING -> "در حال اتصال…"
-                    Status.CONNECTED -> "وصل"
-                    Status.ERROR -> "خطا"
-                },
-                fontSize = 24.sp, fontWeight = FontWeight.Bold, color = t.ink,
-            )
-            if (detail.isNotBlank()) Text(detail, fontSize = 13.sp, color = t.ink)
-            if (extra.isNotBlank()) Text(extra, fontSize = 13.sp, color = t.ink.copy(alpha = 0.8f))
-            Gap()
-            androidx.compose.material3.Button(
+    val colours = MaterialTheme.colorScheme
+    val failed = status == Status.ERROR
+    val accent = if (failed) colours.error else tone.line
+    GlassPanel(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        elevation = 20.dp,
+        borderAlpha = if (failed) 0.40f else 0.22f,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlowDot(accent, size = 12.dp, glow = 12.dp)
+                Spacer(Modifier.size(10.dp))
+                Text(
+                    when (status) {
+                        Status.IDLE -> "قطع"
+                        Status.CONNECTING -> "در حال اتصال…"
+                        Status.CONNECTED -> "وصل"
+                        Status.ERROR -> "خطا"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = if (failed) colours.error else colours.onBackground,
+                )
+            }
+            if (detail.isNotBlank()) {
+                Text(
+                    detail, fontSize = 13.sp, color = colours.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (extra.isNotBlank()) {
+                Text(extra, fontSize = 13.sp, color = colours.onSurfaceVariant.copy(alpha = 0.85f))
+            }
+            Spacer(Modifier.height(16.dp))
+            GlassButton(
+                if (running) "قطع اتصال" else "اتصال",
+                color = if (running && !failed) Color(0xFFE5484D) else accent,
+                glow = status == Status.CONNECTED,
                 onClick = onToggle,
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = t.ink, contentColor = t.bg),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (running) "قطع اتصال" else "اتصال") }
+            )
         }
     }
 }

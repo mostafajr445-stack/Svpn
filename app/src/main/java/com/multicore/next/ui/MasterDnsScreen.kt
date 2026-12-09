@@ -18,8 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -63,35 +61,18 @@ fun MasterDnsScreen(onBack: () -> Unit, onConnect: (MdnsConfig) -> Unit, onDisco
             Text("Master DNS", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Gap()
 
-            TonedCard(if (st.status == Status.ERROR) Tones.Error else Tones.MasterDns, Modifier.fillMaxWidth()) {
-                Column {
-                    Text(
-                        when (st.status) {
-                            Status.IDLE -> "قطع"; Status.CONNECTING -> "در حال اتصال…"
-                            Status.CONNECTED -> "وصل"; Status.ERROR -> "خطا"
-                        },
-                        fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Tones.MasterDns.ink,
-                    )
-                    if (st.detail.isNotBlank()) Text(st.detail, fontSize = 13.sp, color = Tones.MasterDns.ink)
-                    if (running || st.upResolvers + st.downResolvers > 0) {
-                        Text(
-                            "resolver سالم: ${st.upResolvers} · ناسالم: ${st.downResolvers}",
-                            fontSize = 13.sp, color = Tones.MasterDns.ink.copy(alpha = 0.8f),
-                        )
+            CoreHero(
+                Tones.MasterDns, st.status, st.detail, running,
+                extra = if (running || st.upResolvers + st.downResolvers > 0) {
+                    "resolver سالم: ${st.upResolvers} · ناسالم: ${st.downResolvers}"
+                } else "",
+                onToggle = {
+                    if (running) onDisconnect() else {
+                        val p = cfg.problem()
+                        if (p != null) VpnBus.local(Status.ERROR, p) else onConnect(cfg)
                     }
-                    Gap()
-                    Button(
-                        onClick = {
-                            if (running) onDisconnect() else {
-                                val p = cfg.problem()
-                                if (p != null) VpnBus.local(Status.ERROR, p) else onConnect(cfg)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Tones.MasterDns.ink, contentColor = Tones.MasterDns.bg),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (running) "قطع اتصال" else "اتصال") }
-                }
-            }
+                },
+            )
 
             SectionLabel("سرور")
             Field("دامنه (چند دامنه با ویرگول)", cfg.domains) { edit(cfg.copy(domains = it)) }

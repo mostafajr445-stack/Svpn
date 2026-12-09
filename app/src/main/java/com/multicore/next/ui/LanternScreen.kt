@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,32 +36,16 @@ fun LanternScreen(onBack: () -> Unit, onConnect: () -> Unit, onDisconnect: () ->
     val ctx = LocalContext.current
     val st by VpnBus.state.collectAsState()
     val running = st.status == Status.CONNECTING || st.status == Status.CONNECTED
-    val tone = if (st.status == Status.ERROR) Tones.Error else Tones.Lantern
-
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         GlassBackground()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             BackBar(onBack)
             Text("Lantern", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Gap()
-            TonedCard(tone, Modifier.fillMaxWidth()) {
-                Column {
-                    Text(
-                        when (st.status) {
-                            Status.IDLE -> "قطع"; Status.CONNECTING -> "در حال اتصال…"
-                            Status.CONNECTED -> "وصل"; Status.ERROR -> "خطا"
-                        },
-                        fontSize = 24.sp, fontWeight = FontWeight.Bold, color = tone.ink,
-                    )
-                    if (st.detail.isNotBlank()) Text(st.detail, fontSize = 13.sp, color = tone.ink)
-                    Gap()
-                    Button(
-                        onClick = { if (running) onDisconnect() else onConnect() },
-                        colors = ButtonDefaults.buttonColors(containerColor = tone.ink, contentColor = tone.bg),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (running) "قطع اتصال" else "اتصال") }
-                }
-            }
+            CoreHero(
+                Tones.Lantern, st.status, st.detail, running,
+                onToggle = { if (running) onDisconnect() else onConnect() },
+            )
             Gap()
             Text(
                 "Lantern خودش فهرست سرورها را می‌گیرد؛ تنظیمی لازم نیست. اولین اتصال ممکن است تا یک دقیقه طول بکشد.",

@@ -65,6 +65,20 @@ fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun Gap(h: Int = 12) = Spacer(Modifier.height(h.dp))
 
+/** One labelled text input, shared by every settings screen. */
+@Composable
+fun Field(label: String, value: String, number: Boolean = false, onChange: (String) -> Unit) {
+    androidx.compose.material3.OutlinedTextField(
+        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = if (number) {
+            androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+        } else {
+            androidx.compose.foundation.text.KeyboardOptions.Default
+        },
+    )
+}
+
 /** The visible twin of the system Back gesture; mirrored because every string here is Persian. */
 @Composable
 fun BackBar(onBack: () -> Unit) {

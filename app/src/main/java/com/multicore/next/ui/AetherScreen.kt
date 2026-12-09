@@ -86,6 +86,34 @@ fun AetherScreen(onBack: () -> Unit, onConnect: (AetherConfig) -> Unit, onDiscon
                     Chip("HTTP/2 (TCP)", cfg.h2) { edit(cfg.copy(h2 = true)) }
                     if (cfg.h2) Chip("Fragment", cfg.fragment) { edit(cfg.copy(fragment = !cfg.fragment)) }
                 }
+
+                SectionLabel("نام سرور MASQUE (SNI)")
+                Field("اختیاری — مثلاً chatgpt.com", cfg.masqueSni) { edit(cfg.copy(masqueSni = it)) }
+                Text(
+                    "خالی یعنی خودِ موتور نام را انتخاب می‌کند؛ گذاشتن دامنهٔ پرترافیک مثل chatgpt.com دست‌کاریِ تشخیصِ سرشبکه را سخت‌تر می‌کند.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+
+            SectionLabel("ECH — نهفتن نام سرور")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AetherConfig.ECHS.forEach { (id, label) -> Chip(label, cfg.ech == id) { edit(cfg.copy(ech = id)) } }
+            }
+            if (cfg.ech.isNotBlank()) {
+                if (cfg.protocol != "wg" && cfg.h2) {
+                    Text(
+                        "ECH روی HTTP/2 حمل نمی‌شود؛ یا HTTP/3 را انتخاب کنید یا ECH را خاموش بگذارید.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                Gap(8)
+                Field("راه‌گشای ECH (اختیاری)", cfg.echDns) { edit(cfg.copy(echDns = it)) }
+                Gap(8)
+                Field("دامنهٔ کلید ECH (اختیاری)", cfg.echDomain) { edit(cfg.copy(echDomain = it)) }
+                Text(
+                    "خالی یعنی پیش‌فرض: راه‌گشا https://1.1.1.1/dns-query و دامنه cloudflare-ech.com. حالت «سخت‌گیرانه» یعنی اگر کلید ECH گیر نیامد، اصلاً وصل نشود.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
+                )
             }
 
             SectionLabel("خانوادهٔ IP")

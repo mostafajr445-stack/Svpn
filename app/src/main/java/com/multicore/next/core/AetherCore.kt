@@ -21,12 +21,18 @@ data class AetherConfig(
     val viaProxy: Boolean = false,     // reach the WARP servers through a proxy found on this line
     /** Resolved at connect time from the finder, never persisted: it dies with the proxy. */
     val upstream: String = "",
+    val ech: String = "",              // "" = off | auto | require — Encrypted Client Hello
+    val echDns: String = "",           // resolver for the ECH key: udp://, tcp:// or https://
+    val echDomain: String = "",        // domain whose HTTPS record holds the ECH key
+    val masqueSni: String = "",        // server name the MASQUE handshake wears; blank = engine's own choice
 ) {
     fun toBundle() = Bundle().apply {
         putString("protocol", protocol); putString("scan", scan)
         putBoolean("h2", h2); putBoolean("fragment", fragment)
         putString("ip", ip); putString("noize", noize); putString("logLevel", logLevel)
         putBoolean("viaProxy", viaProxy); putString("upstream", upstream)
+        putString("ech", ech); putString("echDns", echDns); putString("echDomain", echDomain)
+        putString("masqueSni", masqueSni)
     }
 
     fun save(ctx: Context) {
@@ -34,7 +40,9 @@ data class AetherConfig(
             .putString("protocol", protocol).putString("scan", scan)
             .putBoolean("h2", h2).putBoolean("fragment", fragment)
             .putString("ip", ip).putString("noize", noize).putString("logLevel", logLevel)
-            .putBoolean("viaProxy", viaProxy).commit()
+            .putBoolean("viaProxy", viaProxy)
+            .putString("ech", ech).putString("echDns", echDns).putString("echDomain", echDomain)
+            .putString("masqueSni", masqueSni).commit()
     }
 
     companion object {
@@ -57,6 +65,9 @@ data class AetherConfig(
         /** How much the core writes to the log (`--log-level`). */
         val LOGS = listOf("info" to "عادی", "debug" to "اشکال‌زدایی", "trace" to "ردیابی")
 
+        /** Encrypted Client Hello (`--ech`): off, asked for, or demanded. */
+        val ECHS = listOf("" to "خاموش", "auto" to "خودکار", "require" to "سخت‌گیرانه")
+
         fun load(ctx: Context): AetherConfig {
             val p = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             return AetherConfig(
@@ -68,6 +79,10 @@ data class AetherConfig(
                 noize = p.getString("noize", "").orEmpty(),
                 logLevel = p.getString("logLevel", "info").orEmpty(),
                 viaProxy = p.getBoolean("viaProxy", false),
+                ech = p.getString("ech", "").orEmpty(),
+                echDns = p.getString("echDns", "").orEmpty(),
+                echDomain = p.getString("echDomain", "").orEmpty(),
+                masqueSni = p.getString("masqueSni", "").orEmpty(),
             )
         }
 
@@ -81,14 +96,19 @@ data class AetherConfig(
             logLevel = b.getString("logLevel", "info").orEmpty(),
             viaProxy = b.getBoolean("viaProxy", false),
             upstream = b.getString("upstream", "").orEmpty(),
+            ech = b.getString("ech", "").orEmpty(),
+            echDns = b.getString("echDns", "").orEmpty(),
+            echDomain = b.getString("echDomain", "").orEmpty(),
+            masqueSni = b.getString("masqueSni", "").orEmpty(),
         )
     }
 }
 
 /**
  * Aether (Cloudflare WARP over MASQUE / WireGuard / WARP-in-WARP) as a child process,
- * configured through AETHER_* environment variables, offering a local SOCKS5 port. It
- * logs `socks5 server listening on 127.0.0.1:PORT` once a tunnel is really up.
+ * configured through AETHER_* environment variables, offering a local SOCKS5 port. The
+ * port is open before the tunnel carries anything, so [startProbing] decides when the
+ * session is really connected.
  */
 class AetherCore(
     private val ctx: Context,
@@ -101,6 +121,7 @@ class AetherCore(
     @Volatile private var proc: Process? = null
     @Volatile private var stopping = false
     @Volatile private var listening = false
+    @Volatile private var probing = false
 
     override val port = SOCKS_PORT
 
@@ -128,6 +149,12 @@ class AetherCore(
             )
             // Reaching Cloudflare through a proxy this line can actually dial (found by ProxyFinder).
             if (cfg.upstream.isNotBlank()) put("AETHER_UPSTREAM", cfg.upstream)
+            // Encrypted Client Hello: blank = off, otherwise "auto" (ask, carry on) or "require" (refuse cleartext SNI).
+            if (cfg.ech.isNotBlank()) put("AETHER_ECH", cfg.ech)
+            if (cfg.echDns.isNotBlank()) put("AETHER_ECH_DNS", cfg.echDns.trim())
+            if (cfg.echDomain.isNotBlank()) put("AETHER_ECH_DOMAIN", cfg.echDomain.trim())
+            // The server name the MASQUE handshake wears; blank leaves the choice to the engine.
+            if (cfg.masqueSni.isNotBlank()) put("AETHER_MASQUE_SNI", cfg.masqueSni.trim())
             if (cfg.protocol == "masque" || cfg.protocol == "gool") {
                 put("AETHER_MASQUE_HTTP2", if (cfg.h2) "1" else "0")
                 put("AETHER_MASQUE_H2_FRAGMENT", if (cfg.fragment) "1" else "0")
@@ -143,6 +170,7 @@ class AetherCore(
         val p = pb.start()
         stopping = false
         listening = false
+        probing = false
         proc = p
         Thread({ read(p) }, "aether-reader").apply { isDaemon = true }.start()
     }
@@ -152,10 +180,74 @@ class AetherCore(
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             if (!alive) return false
-            if (listening || accepting()) return true
+            if (listening || accepting()) {
+                startProbing()
+                return true
+            }
             Thread.sleep(200)
         }
         return alive
+    }
+
+    /**
+     * The listener coming up says nothing about the tunnel — it is bound before WARP carries a
+     * single byte, and reporting "connected" there is what made a dead session look alive. So
+     * connected means one real request came back through the port: a SOCKS CONNECT to 1.1.1.1:443,
+     * a target every WARP exit has to be able to reach.
+     */
+    private fun startProbing() {
+        if (probing || stopping) return
+        probing = true
+        Thread({
+            onLine("» پورت محلی باز شد؛ در انتظار تونل WARP…")
+            var tries = 0
+            var carried = false
+            while (!stopping && alive && tries < PROBE_TRIES) {
+                if (probeOnce()) {
+                    carried = true
+                    break
+                }
+                tries++
+                if (tries % 10 == 0) onLine("» تونل هنوز ترافیک حمل نمی‌کند (تلاش $tries از $PROBE_TRIES)")
+                runCatching { Thread.sleep(PROBE_EVERY_MS) }
+            }
+            when {
+                carried -> if (!stopping) onConnected()
+                !stopping && alive -> onLine(
+                    "» تونل WARP برقرار نشد؛ سطح گزارش را روی «اشکال‌زدایی» بگذارید و دوباره وصل شوید",
+                )
+            }
+        }, "aether-probe").apply { isDaemon = true; start() }
+    }
+
+    /** One SOCKS5 handshake plus a CONNECT through it; true only when the tunnel carried it. */
+    private fun probeOnce(): Boolean = runCatching {
+        Socket().use { s ->
+            s.soTimeout = 3_000
+            s.connect(InetSocketAddress("127.0.0.1", SOCKS_PORT), 2_000)
+            val out = s.getOutputStream()
+            val inp = s.getInputStream()
+            out.write(byteArrayOf(0x05, 0x01, 0x00))
+            out.flush()
+            val greet = exact(inp, 2)
+            if (greet.size != 2 || greet[0] != 0x05.toByte() || greet[1] != 0x00.toByte()) return false
+            out.write(byteArrayOf(0x05, 0x01, 0x00, 0x01, 1, 1, 1, 1, 0x01, 0xBB.toByte()))
+            out.flush()
+            val head = exact(inp, 4)
+            head.size == 4 && head[0] == 0x05.toByte() && head[1] == 0x00.toByte()
+        }
+    }.getOrDefault(false)
+
+    /** Exactly [n] bytes, or fewer when the other side hangs up first. */
+    private fun exact(inp: java.io.InputStream, n: Int): ByteArray {
+        val buf = ByteArray(n)
+        var off = 0
+        while (off < n) {
+            val r = inp.read(buf, off, n - off)
+            if (r < 0) break
+            off += r
+        }
+        return if (off == n) buf else ByteArray(0)
     }
 
     override fun stop() {
@@ -177,7 +269,7 @@ class AetherCore(
                     // Only OUR port counts: gool opens a throw-away SOCKS listener of its own first.
                     if (LISTEN.containsMatchIn(t) && t.contains(":$SOCKS_PORT")) {
                         listening = true
-                        onConnected()
+                        startProbing()
                     }
                 }
             }
@@ -193,6 +285,9 @@ class AetherCore(
     private companion object {
         const val LIB = "libaether.so"
         const val SOCKS_PORT = 20810
+        /** How long the session may stay "connecting" while the probe finds no working tunnel. */
+        const val PROBE_TRIES = 80
+        const val PROBE_EVERY_MS = 1_500L
         val ANSI = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
         val LISTEN = Regex("socks5 (server )?listening on", RegexOption.IGNORE_CASE)
         val NOISE = Regex(

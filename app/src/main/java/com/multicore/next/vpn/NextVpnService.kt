@@ -117,7 +117,7 @@ class NextVpnService : VpnService() {
             }
             runner = r
             r.start()
-            log("هسته اجرا شد · پروکسی محلی ${r.port}")
+            log("هسته اجرا شد · پورت محلی ${r.port}")
             if (!r.awaitListening(30_000)) error("هسته پورت محلی را باز نکرد.")
             if (!live(gen)) return
             log("پورت محلی باز شد؛ ساخت تونل")
@@ -135,6 +135,8 @@ class NextVpnService : VpnService() {
                 .establish() ?: error("اندروید تونل VPN را نساخت (مجوز VPN داده شده؟)")
             tun = t
             if (!live(gen)) return
+            // Routes cover0.0.0.0/0 and ::/0, so every app on the device is inside — not a per-app proxy.
+            log("کل دستگاه (به‌جز خود اپ) از این لحظه داخل تونل است")
             set(
                 Status.CONNECTING,
                 when (kind) {

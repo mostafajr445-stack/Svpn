@@ -45,18 +45,19 @@ fun NextTheme(content: @Composable () -> Unit) {
     val scheme = if (dark) {
         darkColorScheme(
             primary = Color(0xFF8FB4FF), onPrimary = Color(0xFF00204F),
-            background = Color(0xFF101418), onBackground = Color(0xFFE6E9ED),
-            surface = Color(0xFF171C22), onSurface = Color(0xFFE6E9ED),
-            surfaceVariant = Color(0xFF222831), onSurfaceVariant = Color(0xFFB9C0C9),
-            outline = Color(0xFF3D454F),
+            background = Glass.DeepDark, onBackground = Color(0xFFE9EDF5),
+            // Translucent surfaces so the aurora reads through every field and card.
+            surface = Color.White.copy(alpha = 0.10f), onSurface = Color(0xFFE9EDF5),
+            surfaceVariant = Color.White.copy(alpha = 0.16f), onSurfaceVariant = Color(0xFFAEB8C6),
+            outline = Color.White.copy(alpha = 0.30f),
             error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
         )
     } else {
         lightColorScheme(
             primary = Color(0xFF0B3D91), onPrimary = Color.White,
-            background = Tones.Enamel, onBackground = Tones.Ink,
-            surface = Color.White, onSurface = Tones.Ink,
-            surfaceVariant = Color(0xFFEDEEF0), onSurfaceVariant = Color(0xFF454B54),
+            background = Glass.DeepLight, onBackground = Tones.Ink,
+            surface = Color.White.copy(alpha = 0.66f), onSurface = Tones.Ink,
+            surfaceVariant = Color.White.copy(alpha = 0.80f), onSurfaceVariant = Color(0xFF454B54),
             outline = Color(0xFFC7CBD1),
             error = Color(0xFFC62828), onError = Color.White,
         )

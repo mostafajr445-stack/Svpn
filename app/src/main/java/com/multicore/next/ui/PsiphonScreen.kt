@@ -54,6 +54,7 @@ fun PsiphonScreen(onBack: () -> Unit, onConnect: (PsiphonConfig) -> Unit, onDisc
     }
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        GlassBackground()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             BackBar(onBack)
             Text("Psiphon", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)

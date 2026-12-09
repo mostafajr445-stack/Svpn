@@ -55,6 +55,7 @@ fun MasterDnsScreen(onBack: () -> Unit, onConnect: (MdnsConfig) -> Unit, onDisco
     val running = st.status == Status.CONNECTING || st.status == Status.CONNECTED
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        GlassBackground()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 BackBar(onBack)

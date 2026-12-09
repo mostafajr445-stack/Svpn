@@ -41,6 +41,7 @@ fun LanternScreen(onBack: () -> Unit, onConnect: () -> Unit, onDisconnect: () ->
     val tone = if (st.status == Status.ERROR) Tones.Error else Tones.Lantern
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        GlassBackground()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             BackBar(onBack)
             Text("Lantern", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)

@@ -38,6 +38,7 @@ fun AetherScreen(onBack: () -> Unit, onConnect: (AetherConfig) -> Unit, onDiscon
     val running = st.status == Status.CONNECTING || st.status == Status.CONNECTED
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        GlassBackground()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             BackBar(onBack)
             Text("Aether", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)

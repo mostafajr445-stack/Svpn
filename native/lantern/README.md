@@ -31,6 +31,20 @@ denial into a fatal `create network monitor` error at box creation. With it off 
 monitor is skipped. The cost is no automatic re-bind when the phone moves between Wi-Fi and
 cellular; new sockets still follow the OS's routing.
 
+## `libc++_shared.so`
+
+The binary is a Termux/clang++ build, so it carries a `DT_NEEDED` on `libc++_shared.so`
+(`operator new`, `__cxa_*`, `__gxx_personality_v0`). That library is not on Android's default
+search path, so `app/src/main/jniLibs/arm64-v8a/libc++_shared.so` ships next to it — the
+aarch64 copy from the NDK (`sysroot/usr/lib/aarch64-linux-android/`), added by hand because
+the NDK itself is not part of this repo. Two things make the loader find it:
+
+* `DT_RUNPATH` of `liblantern.so` was patched from the Termux path it was built with to
+  `$ORIGIN` (same directory as the executable).
+* `LanternCore` sets `LD_LIBRARY_PATH` to `nativeLibraryDir` before exec'ing.
+
+The `lite` flavor excludes `libc++_shared.so` together with `liblantern.so`.
+
 ## Verified
 
 On Android (arm64, untrusted app uid): config and server list fetched, `[lantern] listening`

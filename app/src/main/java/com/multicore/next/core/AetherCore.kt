@@ -18,9 +18,6 @@ data class AetherConfig(
     val ip: String = "v4",             // v4 | v6 | both — which address family to scan and carry
     val noize: String = "",            // "" = the per-protocol default; else firewall|balanced|aggressive|light|off
     val logLevel: String = "info",     // info | debug | trace
-    val viaProxy: Boolean = false,     // reach the WARP servers through a proxy found on this line
-    /** Resolved at connect time from the finder, never persisted: it dies with the proxy. */
-    val upstream: String = "",
     val ech: String = "",              // "" = off | auto | require — Encrypted Client Hello
     val echDns: String = "",           // resolver for the ECH key: udp://, tcp:// or https://
     val echDomain: String = "",        // domain whose HTTPS record holds the ECH key
@@ -30,7 +27,6 @@ data class AetherConfig(
         putString("protocol", protocol); putString("scan", scan)
         putBoolean("h2", h2); putBoolean("fragment", fragment)
         putString("ip", ip); putString("noize", noize); putString("logLevel", logLevel)
-        putBoolean("viaProxy", viaProxy); putString("upstream", upstream)
         putString("ech", ech); putString("echDns", echDns); putString("echDomain", echDomain)
         putString("masqueSni", masqueSni)
     }
@@ -40,7 +36,6 @@ data class AetherConfig(
             .putString("protocol", protocol).putString("scan", scan)
             .putBoolean("h2", h2).putBoolean("fragment", fragment)
             .putString("ip", ip).putString("noize", noize).putString("logLevel", logLevel)
-            .putBoolean("viaProxy", viaProxy)
             .putString("ech", ech).putString("echDns", echDns).putString("echDomain", echDomain)
             .putString("masqueSni", masqueSni).commit()
     }
@@ -78,7 +73,6 @@ data class AetherConfig(
                 ip = p.getString("ip", "v4").orEmpty(),
                 noize = p.getString("noize", "").orEmpty(),
                 logLevel = p.getString("logLevel", "info").orEmpty(),
-                viaProxy = p.getBoolean("viaProxy", false),
                 ech = p.getString("ech", "").orEmpty(),
                 echDns = p.getString("echDns", "").orEmpty(),
                 echDomain = p.getString("echDomain", "").orEmpty(),
@@ -94,8 +88,6 @@ data class AetherConfig(
             ip = b.getString("ip", "v4").orEmpty(),
             noize = b.getString("noize", "").orEmpty(),
             logLevel = b.getString("logLevel", "info").orEmpty(),
-            viaProxy = b.getBoolean("viaProxy", false),
-            upstream = b.getString("upstream", "").orEmpty(),
             ech = b.getString("ech", "").orEmpty(),
             echDns = b.getString("echDns", "").orEmpty(),
             echDomain = b.getString("echDomain", "").orEmpty(),
@@ -147,8 +139,6 @@ class AetherCore(
                 "AETHER_NOIZE",
                 cfg.noize.ifBlank { if (cfg.protocol == "masque") "firewall" else "balanced" },
             )
-            // Reaching Cloudflare through a proxy this line can actually dial (found by ProxyFinder).
-            if (cfg.upstream.isNotBlank()) put("AETHER_UPSTREAM", cfg.upstream)
             // Encrypted Client Hello: blank = off, otherwise "auto" (ask, carry on) or "require" (refuse cleartext SNI).
             if (cfg.ech.isNotBlank()) put("AETHER_ECH", cfg.ech)
             if (cfg.echDns.isNotBlank()) put("AETHER_ECH_DNS", cfg.echDns.trim())

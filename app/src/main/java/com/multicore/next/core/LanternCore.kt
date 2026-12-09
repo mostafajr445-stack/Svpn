@@ -54,6 +54,9 @@ class LanternCore(
         val pb = ProcessBuilder(cmd).directory(dir).redirectErrorStream(true)
         pb.environment()["TMPDIR"] = tmp.absolutePath
         pb.environment()["HOME"] = ctx.filesDir.absolutePath
+        // liblantern.so needs libc++_shared.so, which sits next to it in nativeLibraryDir.
+        // The linker only looks there when the directory is on its search path.
+        pb.environment()["LD_LIBRARY_PATH"] = ctx.applicationInfo.nativeLibraryDir
         val p = pb.start()
         stopping = false
         listening = false

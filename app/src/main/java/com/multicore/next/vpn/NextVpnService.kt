@@ -169,7 +169,9 @@ class NextVpnService : VpnService() {
     private fun budget(kind: String) = when (kind) {
         CoreKind.PSIPHON -> 180_000L
         CoreKind.LANTERN -> 90_000L
-        CoreKind.AETHER -> 60_000L
+        // Aether's own probe used to be allowed ~2 minutes after the port opened; gating the TUN
+        // on it must not make a slow-but-working WARP handshake look like a failure.
+        CoreKind.AETHER -> 120_000L
         else -> 30_000L
     }
 

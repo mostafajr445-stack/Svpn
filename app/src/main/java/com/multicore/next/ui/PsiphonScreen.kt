@@ -66,7 +66,7 @@ fun PsiphonScreen(onBack: () -> Unit, onConnect: (PsiphonConfig) -> Unit, onDisc
                 // A region chosen earlier stays visible even if a later entry list dropped it.
                 val all = if (region.isNotEmpty() && chips.none { it.first == region }) chips + (region to 0) else chips
                 all.forEach { (cc, n) ->
-                    Chip(Countries.label(cc) + if (n > 0) " · $n" else "", region == cc) { region = cc; save() }
+                    Chip(Countries.label(cc) + (if (n > 0) " · $n" else ""), region == cc) { region = cc; save() }
                 }
             }
             Text(

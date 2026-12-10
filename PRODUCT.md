@@ -29,11 +29,13 @@ Four different circumvention mechanisms — Master DNS, Lantern, Psiphon and Aet
 
 - Four shipped cores: Master DNS, Lantern, Psiphon, Aether (WARP: MASQUE / WireGuard). Five more appear as به‌زودی roadmap cards: WireGuard, V2Ray, OpenVPN, Windscribe, Proton.
 - Architecture: one `NextVpnService` in a `:vpn` process dispatches on core id; every core implements `SocksCore` (a local SOCKS5 port) and `Tun2proxy` bridges the TUN to it.
+- Connection contract: `awaitListening` means *proved it carries traffic*, not *the port is open* — the proof is a real exchange through the SOCKS port (`Proof` for Psiphon and Lantern) — and the TUN is built only after it. The phone keeps its ordinary connection until the tunnel can actually carry, so no app is ever stranded inside a dead tunnel.
+- Psiphon runs a ladder of rungs (CDN-fronted only → fronted-preferred → everything with Iran's tactics), each with its own timeout, because the carrier null-routes Psiphon's own server addresses.
 - arm64-v8a only; minSdk 24, targetSdk 34, compileSdk 36.
 - Two product flavours: `lite` (Psiphon + Aether, strips the masterdns/lantern libs) and `full` (all four).
 - One fixed release signing key (`app/multicore-release.jks`) so every APK installs over the previous one.
 - Built by GitHub Actions (`.github/workflows/build.yml`); the repo carries no Gradle wrapper.
-- Open decision: `liblantern.so` exists nowhere — not in git history, not upstream, not in any published store channel — so the Lantern core fails on connect until a binary is built.
+- Lantern's core ships as `liblantern.so` (a `getlantern/radiance` `novpn` build) plus `libc++_shared.so`; the core is exec'd from `nativeLibraryDir`, so `LD_LIBRARY_PATH` is set for it and the lite build strips all three.
 
 ## Brand Commitments
 
@@ -44,7 +46,7 @@ Four different circumvention mechanisms — Master DNS, Lantern, Psiphon and Aet
 
 - Source: `app/src/main/java/com/multicore/next/` (~2140 lines of Kotlin).
 - Native: `libmasterdns.so`, `libaether.so`, `libtun2proxy.so` in `jniLibs/arm64-v8a/`; `app/libs/psiphontunnel-arm64.aar`.
-- No `liblantern.so` exists anywhere reachable. Its absence must not be papered over with invented capability.
+- Native: `libmasterdns.so`, `libaether.so`, `libtun2proxy.so`, `liblantern.so`, `libc++_shared.so` in `jniLibs/arm64-v8a/`; `app/libs/psiphontunnel-arm64.aar`.
 - No PRODUCT.md, DESIGN.md or screenshots existed before this run.
 
 ## Product Principles

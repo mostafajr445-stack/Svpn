@@ -97,7 +97,7 @@ class NextVpnService : VpnService() {
             val connectedNow = { if (live(gen) && status != Status.CONNECTED) set(Status.CONNECTED, "", 0, 0) }
             val exited = { code: Int -> if (live(gen)) shutdown(if (code == -1 && kind == CoreKind.PSIPHON) "اتصال Psiphon برقرار نشد" else "هستهٔ $name با کد $code بسته شد") }
             val r: SocksCore = when (kind) {
-                CoreKind.LANTERN -> LanternCore(this, onLine, onConnected = connectedNow, onExit = exited)
+                CoreKind.LANTERN -> LanternCore(this, onLine, onConnected = connectedNow, onExit = exited, onFailed = { m -> if (live(gen)) shutdown(m) })
                 CoreKind.AETHER -> AetherCore(this, AetherConfig.fromBundle(cfg), onLine, onConnected = connectedNow, onExit = exited)
                 CoreKind.PSIPHON -> PsiphonCore(this, PsiphonConfig.fromBundle(cfg), { fd -> protect(fd) }, onLine, onConnected = connectedNow, onExit = exited)
                 else -> {

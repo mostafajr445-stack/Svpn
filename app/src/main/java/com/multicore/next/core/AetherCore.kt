@@ -98,9 +98,9 @@ data class AetherConfig(
 
 /**
  * Aether (Cloudflare WARP over MASQUE / WireGuard / WARP-in-WARP) as a child process,
- * configured through AETHER_* environment variables, offering a local SOCKS5 port. The
- * port is open before the tunnel carries anything, so [startProbing] decides when the
- * session is really connected.
+ * configured through AETHER_* environment variables, offering a local SOCKS5 port. The port is
+ * open before the tunnel carries anything, so [awaitListening] — not the listener — decides when
+ * the session is ready: a full handshake has to come back through the port first.
  */
 class AetherCore(
     private val ctx: Context,
@@ -113,7 +113,6 @@ class AetherCore(
     @Volatile private var proc: Process? = null
     @Volatile private var stopping = false
     @Volatile private var listening = false
-    @Volatile private var probing = false
 
     override val port = SOCKS_PORT
 
@@ -160,54 +159,36 @@ class AetherCore(
         val p = pb.start()
         stopping = false
         listening = false
-        probing = false
         proc = p
         Thread({ read(p) }, "aether-reader").apply { isDaemon = true }.start()
     }
 
+    /**
+     * The listener coming up says nothing about the tunnel — it is bound before WARP carries a
+     * single byte, and reporting "connected" there is what made a dead session look alive. So the
+     * TUN waits for this: one real request through the port, and only then does the phone's
+     * ordinary connection hand over to the tunnel.
+     */
     override fun awaitListening(timeoutMs: Long): Boolean {
-        // The SOCKS port opens early in some modes; the TUN may be built as soon as the core is alive.
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             if (!alive) return false
-            if (listening || accepting()) {
-                startProbing()
-                return true
-            }
+            if (listening || accepting()) break
             Thread.sleep(200)
         }
-        return alive
-    }
-
-    /**
-     * The listener coming up says nothing about the tunnel — it is bound before WARP carries a
-     * single byte, and reporting "connected" there is what made a dead session look alive. So
-     * connected means one real request came back through the port: a SOCKS CONNECT to 1.1.1.1:443,
-     * a target every WARP exit has to be able to reach.
-     */
-    private fun startProbing() {
-        if (probing || stopping) return
-        probing = true
-        Thread({
-            onLine("» پورت محلی باز شد؛ در انتظار تونل WARP…")
-            var tries = 0
-            var carried = false
-            while (!stopping && alive && tries < PROBE_TRIES) {
-                if (probeOnce()) {
-                    carried = true
-                    break
-                }
-                tries++
-                if (tries % 10 == 0) onLine("» تونل هنوز ترافیک حمل نمی‌کند (تلاش $tries از $PROBE_TRIES)")
-                runCatching { Thread.sleep(PROBE_EVERY_MS) }
+        if (!alive || !(listening || accepting())) return false
+        onLine("» پورت محلی باز شد؛ آزمون ترافیک واقعی از میان تونل…")
+        var tries = 0
+        while (System.currentTimeMillis() < end && !stopping && alive) {
+            if (probeOnce()) {
+                onConnected()
+                return true
             }
-            when {
-                carried -> if (!stopping) onConnected()
-                !stopping && alive -> onLine(
-                    "» تونل WARP برقرار نشد؛ سطح گزارش را روی «اشکال‌زدایی» بگذارید و دوباره وصل شوید",
-                )
-            }
-        }, "aether-probe").apply { isDaemon = true; start() }
+            tries++
+            if (tries % 5 == 0) onLine("» تونل هنوز ترافیک حمل نمی‌کند (آزمون $tries)")
+            runCatching { Thread.sleep(1_500) }
+        }
+        return false
     }
 
     /** One SOCKS5 handshake plus a CONNECT through it; true only when the tunnel carried it. */
@@ -259,7 +240,6 @@ class AetherCore(
                     // Only OUR port counts: gool opens a throw-away SOCKS listener of its own first.
                     if (LISTEN.containsMatchIn(t) && t.contains(":$SOCKS_PORT")) {
                         listening = true
-                        startProbing()
                     }
                 }
             }
@@ -275,9 +255,6 @@ class AetherCore(
     private companion object {
         const val LIB = "libaether.so"
         const val SOCKS_PORT = 20810
-        /** How long the session may stay "connecting" while the probe finds no working tunnel. */
-        const val PROBE_TRIES = 80
-        const val PROBE_EVERY_MS = 1_500L
         val ANSI = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
         val LISTEN = Regex("socks5 (server )?listening on", RegexOption.IGNORE_CASE)
         val NOISE = Regex(

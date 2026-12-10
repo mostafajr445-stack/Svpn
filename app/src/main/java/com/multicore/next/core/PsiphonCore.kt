@@ -9,20 +9,15 @@ import java.io.File
 
 /** What the user chose for Psiphon. */
 data class PsiphonConfig(
-    /** Exit country (EgressRegion), "" for the best one. */
+    /** Exit country (EgressRegion); "" for the best one Psiphon can actually reach. */
     val region: String = "",
-    /** Upstream proxies to try in turn, as `socks5://ip:port` / `http://ip:port`; empty = connect directly. */
-    val proxies: List<String> = emptyList(),
 ) {
     fun toBundle() = Bundle().apply {
         putString("region", region)
-        putStringArray("proxies", proxies.toTypedArray())
     }
 
     companion object {
-        fun fromBundle(b: Bundle) = PsiphonConfig(
-            b.getString("region", ""), b.getStringArray("proxies")?.toList().orEmpty(),
-        )
+        fun fromBundle(b: Bundle) = PsiphonConfig(b.getString("region", ""))
 
         /** Countries Psiphon has servers in (the exit choice). Fallback only — see [shippedRegions]. */
         val REGIONS = listOf(
@@ -74,10 +69,16 @@ data class PsiphonConfig(
 }
 
 /**
- * Psiphon's official tunnel-core, run in SOCKS mode: it offers a local SOCKS5 port, the VPN
- * service bridges the TUN to it. With upstream proxies the core is started once per proxy until
- * one carries a tunnel ("you → proxy → Psiphon server"), which is the way in when Psiphon's own
- * ways are blocked on the line.
+ * Psiphon's official tunnel-core in SOCKS mode, driven the way it has to be driven on Iran's
+ * networks: the carrier null-routes Psiphon's own server addresses, so a plain run spends its
+ * whole budget dialling addresses that never answer. The session is therefore a short ladder —
+ * CDN-fronted first, then fronted-preferred, then everything — each rung with its own budget and
+ * its own tactics, and a rung only counts when a full TLS handshake comes back through its SOCKS
+ * port. The controller reporting "connected" is not that proof: a tunnel that carries nothing is
+ * a failure, not a connection.
+ *
+ * The VPN service builds the TUN only after that proof, so the phone keeps its ordinary
+ * connection while Psiphon is still looking for a way out.
  */
 class PsiphonCore(
     private val ctx: Context,
@@ -92,6 +93,8 @@ class PsiphonCore(
     @Volatile private var stopping = false
     @Volatile private var connected = false
     @Volatile private var attemptEnded = false
+    /** A rung proved it carries: this, not the port, is what the TUN waits for. */
+    @Volatile private var proved = false
     private var driver: Thread? = null
 
     override val port = SOCKS_PORT
@@ -104,11 +107,16 @@ class PsiphonCore(
         }.getOrDefault("")
         stopping = false
         connected = false
+        proved = false
         driver = Thread({ drive(entries) }, "psiphon-driver").also { it.start() }
     }
 
-    /** The SOCKS port is fixed, so the TUN can be built straight away; traffic flows once a tunnel is up. */
-    override fun awaitListening(timeoutMs: Long): Boolean = alive || connected
+    /** The TUN waits for a rung to prove it carries traffic — never for the port alone. */
+    override fun awaitListening(timeoutMs: Long): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!proved && alive && System.currentTimeMillis() < end) Thread.sleep(200)
+        return proved
+    }
 
     override fun stop() {
         stopping = true
@@ -118,35 +126,91 @@ class PsiphonCore(
         if (t != null) Thread({ runCatching { t.stop() } }, "psiphon-stop").start()
     }
 
-    // ── the attempts ────────────────────────────────────────────────────────────────────────────
+    // ── the ladder ──────────────────────────────────────────────────────────────────────────────
 
     private fun drive(entries: String) {
-        val attempts: List<String?> = if (cfg.proxies.isEmpty()) listOf(null) else cfg.proxies.take(MAX_PROXIES)
-        for ((i, proxy) in attempts.withIndex()) {
+        var countryDropped = false
+        for (rung in rungs()) {
             if (stopping) return
-            onLine(
-                if (proxy == null) "» اتصال مستقیم به Psiphon"
-                else "» پروکسی ${i + 1} از ${attempts.size}: ${proxy.substringAfter("://")}",
-            )
-            val budget = if (proxy == null) DIRECT_SECS else PROXY_SECS
-            if (attempt(entries, proxy, budget)) {
+            if (!rung.keepsCountry && cfg.region.isNotEmpty() && !countryDropped) {
+                countryDropped = true
+                onLine("» کشور ${cfg.region} وصل نشد؛ ادامه با بهترین کشور در دسترس")
+            }
+            onLine("» ${rung.label}")
+            if (attempt(entries, rung)) {
                 // Connected: stay until stopped or the controller exits by itself.
                 while (!stopping && !attemptEnded) Thread.sleep(500)
                 if (!stopping) onExit(0)
                 return
             }
+            if (stopping) return
+            onLine("» ${rung.label} جواب نداد")
+            // Replay pins the address that just failed; forget it before the next rung dials.
+            runCatching { File(dataDir(), "datastore").deleteRecursively() }
         }
         if (!stopping) {
-            onLine("» هیچ‌کدام از مسیرها وصل نشد")
+            onLine("» هیچ‌کدام از راه‌ها وصل نشد")
             onExit(-1)
         }
     }
 
-    /** One start of the core; true when it connected within [seconds]. */
-    private fun attempt(entries: String, proxy: String?, seconds: Int): Boolean {
+    /** One rung of the ladder: a budget, a label, and the config it adds to the common base. */
+    private class Rung(
+        val label: String,
+        val seconds: Int,
+        val keepsCountry: Boolean,
+        val configure: (JSONObject) -> Unit,
+    )
+
+    private fun rungs(): List<Rung> {
+        // Fronted protocols terminate on an Amazon/Cloudflare edge address, never on a Psiphon-owned
+        // IP, so a carrier IP blocklist cannot see them. Only a handful of the shipped entries
+        // advertise them, which is why a fronted connection usually lands in one country.
+        val fronted = JSONArray(FRONTED)
+        return listOf(
+            Rung("راه اول: فقط از راه CDN (مقاوم‌ترین راه در برابر فیلتر)", 40, true) { c ->
+                c.put("InitialLimitTunnelProtocols", fronted)
+                c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
+                // A HARD limit as well as the initial preference, so the whole budget is spent on
+                // fronted candidates instead of lapsing back to the direct entries that are
+                // null-routed on this carrier.
+                c.put("LimitTunnelProtocols", fronted)
+                c.put("ConnectionWorkerPoolSize", 12)
+                // CDN paths are legitimately slower than a direct dial; without this Psiphon
+                // abandons them as if they were dead.
+                c.put("NetworkLatencyMultiplier", 2.0)
+                tacticsOff(c)
+            },
+            Rung("راه دوم: اول CDN، بعد بقیهٔ راه‌ها", 50, true) { c ->
+                c.put("InitialLimitTunnelProtocols", fronted)
+                c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
+                c.put("ConnectionWorkerPoolSize", 12)
+                c.put("NetworkLatencyMultiplier", 1.5)
+                tacticsOff(c)
+            },
+            // The only rung with tactics on: Iran's own protocol order and padding, downloaded by
+            // Psiphon when it knows the device region.
+            Rung("راه سوم: همهٔ راه‌ها با تاکتیک‌های ایران", 60, false) { c ->
+                c.put("ConnectionWorkerPoolSize", 12)
+                c.put("NetworkLatencyMultiplier", 1.5)
+            },
+        )
+    }
+
+    /** With tactics off Psiphon uses this app's own protocol order, and in-proxy stops eating slots. */
+    private fun tacticsOff(c: JSONObject) {
+        c.put("DisableTactics", true)
+        c.put("InproxyEnabled", false)
+        c.put("InproxyAllowClient", false)
+    }
+
+    // ── one rung ────────────────────────────────────────────────────────────────────────────────
+
+    /** One start of the core; true when it both connected and proved it carried traffic. */
+    private fun attempt(entries: String, rung: Rung): Boolean {
         connected = false
         attemptEnded = false
-        val t = PsiphonTunnel.newPsiphonTunnel(Host(config(proxy, seconds)))
+        val t = PsiphonTunnel.newPsiphonTunnel(Host(config(rung)))
         t.setVpnMode(false)
         tunnel = t
         try {
@@ -155,26 +219,45 @@ class PsiphonCore(
             onLine("» شروع نشد: ${e.message}")
             return false
         }
-        val end = System.currentTimeMillis() + (seconds + 8) * 1000L
+        val end = System.currentTimeMillis() + (rung.seconds + 8) * 1000L
+        var proofs = 0
         while (System.currentTimeMillis() < end && !stopping) {
-            if (connected) { onConnected(); return true }
+            if (connected) {
+                val left = end - System.currentTimeMillis()
+                if (left < 4_000) break
+                proofs++
+                val perHost = (left / 2).coerceIn(2_000L, 8_000L)
+                if (Proof.carries(SOCKS_PORT, perHost)) {
+                    proved = true
+                    onConnected()
+                    return true
+                }
+                onLine("» سرور وصل شد اما ترافیکی حمل نمی‌کند (آزمون $proofs از 3)")
+                if (proofs >= 3) break
+                continue
+            }
             if (attemptEnded) break
             Thread.sleep(300)
         }
         if (!stopping) {
             tunnel = null
-            // Stopping first, and waiting: the next attempt reuses the port and the data folder.
+            // Stopping first, and waiting: the next rung reuses the port and the data folder.
             runCatching { t.stop() }
+            runCatching { Thread.sleep(400) }
         }
         return false
     }
 
-    private fun config(proxy: String?, seconds: Int): String = JSONObject().apply {
+    private fun dataDir(): File = File(ctx.filesDir, "psiphon").apply { mkdirs() }
+
+    private fun config(rung: Rung): String = JSONObject().apply {
         put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
         put("SponsorId", "1111111111111111")
-        put("EgressRegion", cfg.region)
-        put("EstablishTunnelTimeoutSeconds", seconds)
-        put("DataDirectory", File(ctx.filesDir, "psiphon").apply { mkdirs() }.absolutePath)
+        // A country the user picked gets the two cheap rungs. Pinning the whole session to a
+        // country with no reachable server buys nothing, so the last rung lets Psiphon choose.
+        put("EgressRegion", if (rung.keepsCountry) cfg.region else "")
+        put("EstablishTunnelTimeoutSeconds", rung.seconds)
+        put("DataDirectory", dataDir().absolutePath)
         put("ClientVersion", "1")
         put("TunnelProtocol", "")
         put("LocalSocksProxyPort", SOCKS_PORT)
@@ -188,13 +271,12 @@ class PsiphonCore(
         put("ExchangeObfuscationKey", EXCHANGE_KEY)
         // Iran's own tactics (protocol choice, padding, server priority) are downloaded when the region is known.
         put("DeviceRegion", "IR")
-        put("ConnectionWorkerPoolSize", 12)
         put("EmitDiagnosticNotices", true)
         // A resolver the operator does not intercept, tried before the system's.
         put("DNSResolverPreferredAlternateServers", JSONArray(listOf("208.67.222.222:5353", "9.9.9.9:9953", "208.67.220.220:5353")))
         put("DNSResolverPreferAlternateServerProbability", 1.0)
         put("DNSResolverAttemptsPerPreferredServer", 2)
-        if (proxy != null) put("UpstreamProxyURL", proxy)
+        rung.configure(this)
     }.toString()
 
     private fun urls(list: List<Triple<String, Int, Boolean>>) = JSONArray().apply {
@@ -228,10 +310,10 @@ class PsiphonCore(
 
     private companion object {
         const val SOCKS_PORT = 20830
-        const val MAX_PROXIES = 8
-        const val DIRECT_SECS = 120
-        const val PROXY_SECS = 40
         val INTERESTING = Regex("(?i)error|fail|connected|tunnel|server list|upstream|region")
+
+        /** The protocols that end on a CDN edge instead of a Psiphon address the carrier can block. */
+        val FRONTED = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH", "FRONTED-MEEK-QUIC-OSSH")
 
         val REMOTE_LIST = listOf(
             Triple("https://s3.amazonaws.com/psiphon/web/iohq-waa4-q4dt/server_list_compressed", 0, false),

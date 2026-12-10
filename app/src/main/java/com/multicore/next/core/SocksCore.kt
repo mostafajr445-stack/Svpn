@@ -8,7 +8,11 @@ interface SocksCore {
     /** Starts the core; throws with a message for the user when it cannot. */
     fun start()
 
-    /** Waits until the SOCKS port is ready. */
+    /**
+     * Waits until the core has proved it carries traffic — not merely until the port is open.
+     * The VPN service builds the TUN only after this returns true, so the phone keeps its
+     * ordinary connection for as long as the core is still looking for a way out.
+     */
     fun awaitListening(timeoutMs: Long): Boolean
 
     fun stop()

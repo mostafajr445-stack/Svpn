@@ -97,7 +97,7 @@ class NextVpnService : VpnService() {
             val connectedNow = { if (live(gen) && status != Status.CONNECTED) set(Status.CONNECTED, "", 0, 0) }
             val exited = { code: Int -> if (live(gen)) shutdown(if (code == -1 && kind == CoreKind.PSIPHON) "اتصال Psiphon برقرار نشد" else "هستهٔ $name با کد $code بسته شد") }
             val r: SocksCore = when (kind) {
-                CoreKind.LANTERN -> LanternCore(this, onLine, onConnected = connectedNow, onExit = exited, onFailed = { m -> if (live(gen)) shutdown(m) })
+                CoreKind.LANTERN -> LanternCore(this, onLine, onConnected = connectedNow, onExit = exited)
                 CoreKind.AETHER -> AetherCore(this, AetherConfig.fromBundle(cfg), onLine, onConnected = connectedNow, onExit = exited)
                 CoreKind.PSIPHON -> PsiphonCore(this, PsiphonConfig.fromBundle(cfg), { fd -> protect(fd) }, onLine, onConnected = connectedNow, onExit = exited)
                 else -> {
@@ -118,9 +118,13 @@ class NextVpnService : VpnService() {
             runner = r
             r.start()
             log("هسته اجرا شد · پورت محلی ${r.port}")
-            if (!r.awaitListening(30_000)) error("هسته پورت محلی را باز نکرد.")
+            // The TUN is built only after the core has PROVEN it carries traffic. Until that proof
+            // the phone keeps its ordinary connection, so a core still looking for a way out never
+            // strands every app inside a tunnel with nothing on the other end.
+            set(Status.CONNECTING, phase(kind), up, down)
+            if (!r.awaitListening(budget(kind))) error("هستهٔ $name تونل را آماده نکرد؛ دوباره وصل شوید.")
             if (!live(gen)) return
-            log("پورت محلی باز شد؛ ساخت تونل")
+            log("تونل ترافیک را حمل می‌کند؛ ساخت مسیر دستگاه")
 
             // Our own process (the core's DNS traffic) must stay OUTSIDE the tunnel, or it loops.
             val t = Builder()
@@ -137,16 +141,9 @@ class NextVpnService : VpnService() {
             if (!live(gen)) return
             // Routes cover0.0.0.0/0 and ::/0, so every app on the device is inside — not a per-app proxy.
             log("کل دستگاه (به‌جز خود اپ) از این لحظه داخل تونل است")
-            set(
-                Status.CONNECTING,
-                when (kind) {
-                    CoreKind.LANTERN -> "دریافت فهرست سرورها…"
-                    CoreKind.PSIPHON -> "پیدا کردن سرور Psiphon…"
-                    CoreKind.AETHER -> "جست‌وجوی سرور WARP…"
-                    else -> "جست‌وجوی resolver سالم…"
-                },
-                up, down,
-            )
+            // Most cores proved themselves before the TUN existed, so "connected" is already set;
+            // pushing "connecting" back over it is what made a live session look like it regressed.
+            if (status != Status.CONNECTED) set(Status.CONNECTING, phase(kind), up, down)
 
             val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, MTU.toChar(), 0, 0)
             log("tun2proxy تمام شد (کد $rc)")
@@ -154,6 +151,26 @@ class NextVpnService : VpnService() {
         } catch (e: Throwable) {
             if (live(gen)) shutdown(e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    /** What the user should be told the core is doing while it proves itself. */
+    private fun phase(kind: String) = when (kind) {
+        CoreKind.LANTERN -> "دریافت فهرست سرورها…"
+        CoreKind.PSIPHON -> "پیدا کردن راه خروج از Psiphon…"
+        CoreKind.AETHER -> "جست‌وجوی سرور WARP…"
+        else -> "جست‌وجوی resolver سالم…"
+    }
+
+    /**
+     * How long a core may take to prove it carries traffic. Psiphon gets the whole ladder — three
+     * rungs, each with its own timeout — because giving up early there means giving up on a line
+     * where only the second or third way out works.
+     */
+    private fun budget(kind: String) = when (kind) {
+        CoreKind.PSIPHON -> 180_000L
+        CoreKind.LANTERN -> 90_000L
+        CoreKind.AETHER -> 60_000L
+        else -> 30_000L
     }
 
     private fun shutdown(error: String) {

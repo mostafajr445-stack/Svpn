@@ -474,12 +474,12 @@ private fun CaptchaArt(art: String) {
     // neutral glyphs — the picture arrives mirrored and cannot be read. Keep the rows exactly
     // as sent: monospace, LTR, no wrapping, and scroll sideways if a row is wider than the panel.
     val scroll = rememberScrollState()
-    Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 10.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
             Text(
                 text = art.trimEnd('\n'),
                 fontFamily = FontFamily.Monospace,

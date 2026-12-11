@@ -68,6 +68,10 @@ data class PsiphonConfig(
     }
 }
 
+/** The ordinary data folder; the clean-IP rung gets its own so replay cannot pin a stale answer onto it. */
+private const val PSIPHON_DIR = "psiphon"
+private const val CLEAN_DIR = "psiphon-clean"
+
 /**
  * Psiphon's official tunnel-core in SOCKS mode, driven the way it has to be driven on Iran's
  * networks: the carrier null-routes Psiphon's own server addresses, so a plain run spends its
@@ -146,7 +150,7 @@ class PsiphonCore(
             if (stopping) return
             onLine("» ${rung.label} جواب نداد")
             // Replay pins the address that just failed; forget it before the next rung dials.
-            runCatching { File(dataDir(), "datastore").deleteRecursively() }
+            runCatching { File(dataDir(rung.dir), "datastore").deleteRecursively() }
         }
         if (!stopping) {
             onLine("» هیچ‌کدام از راه‌ها وصل نشد")
@@ -159,6 +163,17 @@ class PsiphonCore(
         val label: String,
         val seconds: Int,
         val keepsCountry: Boolean,
+        /** Its own data folder when the rung must not inherit the previous rung's replayed answer. */
+        val dir: String,
+        val configure: (JSONObject) -> Unit,
+    )
+
+    /** What a rung wants to be, before it is numbered: description, budget, and its config. */
+    private class Spec(
+        val desc: String,
+        val seconds: Int,
+        val keeps: Boolean,
+        val dir: String = PSIPHON_DIR,
         val configure: (JSONObject) -> Unit,
     )
 
@@ -167,34 +182,58 @@ class PsiphonCore(
         // IP, so a carrier IP blocklist cannot see them. Only a handful of the shipped entries
         // advertise them, which is why a fronted connection usually lands in one country.
         val fronted = JSONArray(FRONTED)
-        return listOf(
-            Rung("راه اول: فقط از راه CDN (مقاوم‌ترین راه در برابر فیلتر)", 40, true) { c ->
-                c.put("InitialLimitTunnelProtocols", fronted)
+        val specs = ArrayList<Spec>()
+
+        // «آی‌پی تمیز» first, when this phone has found some: the same fronted path, dialled at
+        // edge addresses proved on this line instead of whatever the operator's DNS answers for
+        // Psiphon's fronting names. Official config, not a fork — the core is told the addresses
+        // through DNSResolverPreresolvedIPAddressCIDRs at probability 1.0. FRONTED-MEEK-OSSH alone:
+        // the HTTP variant dials port 80 (the scan measures 443) and QUIC never carried.
+        val cidrs: Map<String, List<String>> = runCatching { CleanIps.configCidrs(ctx) }.getOrNull() ?: emptyMap()
+        if (cidrs.isNotEmpty()) {
+            val n = cidrs.values.sumOf { it.size }
+            specs += Spec("آی‌پی تمیزِ اسکن‌شده ($n آدرس)", 45, true, dir = CLEAN_DIR) { c ->
+                c.put("InitialLimitTunnelProtocols", JSONArray(listOf("FRONTED-MEEK-OSSH")))
                 c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
-                // A HARD limit as well as the initial preference, so the whole budget is spent on
-                // fronted candidates instead of lapsing back to the direct entries that are
-                // null-routed on this carrier.
-                c.put("LimitTunnelProtocols", fronted)
-                c.put("ConnectionWorkerPoolSize", 12)
-                // CDN paths are legitimately slower than a direct dial; without this Psiphon
-                // abandons them as if they were dead.
-                c.put("NetworkLatencyMultiplier", 2.0)
-                tacticsOff(c)
-            },
-            Rung("راه دوم: اول CDN، بعد بقیهٔ راه‌ها", 50, true) { c ->
-                c.put("InitialLimitTunnelProtocols", fronted)
-                c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
-                c.put("ConnectionWorkerPoolSize", 12)
+                c.put("LimitTunnelProtocols", JSONArray(listOf("FRONTED-MEEK-OSSH")))
+                c.put(
+                    "DNSResolverPreresolvedIPAddressCIDRs",
+                    JSONObject().apply { cidrs.forEach { e -> put(e.key, JSONArray(e.value)) } },
+                )
+                c.put("DNSResolverPreresolvedIPAddressProbability", 1.0)
+                c.put("ConnectionWorkerPoolSize", 8)
                 c.put("NetworkLatencyMultiplier", 1.5)
                 tacticsOff(c)
-            },
-            // The only rung with tactics on: Iran's own protocol order and padding, downloaded by
-            // Psiphon when it knows the device region.
-            Rung("راه سوم: همهٔ راه‌ها با تاکتیک‌های ایران", 60, false) { c ->
-                c.put("ConnectionWorkerPoolSize", 12)
-                c.put("NetworkLatencyMultiplier", 1.5)
-            },
-        )
+            }
+        }
+
+        specs += Spec("فقط از راه CDN (مقاوم‌ترین راه در برابر فیلتر)", 40, true) { c ->
+            c.put("InitialLimitTunnelProtocols", fronted)
+            c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
+            // A HARD limit as well as the initial preference, so the whole budget is spent on
+            // fronted candidates instead of lapsing back to the direct entries that are
+            // null-routed on this carrier.
+            c.put("LimitTunnelProtocols", fronted)
+            c.put("ConnectionWorkerPoolSize", 12)
+            // CDN paths are legitimately slower than a direct dial; without this Psiphon
+            // abandons them as if they were dead.
+            c.put("NetworkLatencyMultiplier", 2.0)
+            tacticsOff(c)
+        }
+        specs += Spec("اول CDN، بعد بقیهٔ راه‌ها", 50, true) { c ->
+            c.put("InitialLimitTunnelProtocols", fronted)
+            c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
+            c.put("ConnectionWorkerPoolSize", 12)
+            c.put("NetworkLatencyMultiplier", 1.5)
+            tacticsOff(c)
+        }
+        // The only rung with tactics on: Iran's own protocol order and padding, downloaded by
+        // Psiphon when it knows the device region.
+        specs += Spec("همهٔ راه‌ها با تاکتیک‌های ایران", 60, false) { c ->
+            c.put("ConnectionWorkerPoolSize", 12)
+            c.put("NetworkLatencyMultiplier", 1.5)
+        }
+        return specs.mapIndexed { i, s -> Rung("راه ${i + 1}: ${s.desc}", s.seconds, s.keeps, s.dir, s.configure) }
     }
 
     /** With tactics off Psiphon uses this app's own protocol order, and in-proxy stops eating slots. */
@@ -248,7 +287,7 @@ class PsiphonCore(
         return false
     }
 
-    private fun dataDir(): File = File(ctx.filesDir, "psiphon").apply { mkdirs() }
+    private fun dataDir(name: String = PSIPHON_DIR): File = File(ctx.filesDir, name).apply { mkdirs() }
 
     private fun config(rung: Rung): String = JSONObject().apply {
         put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
@@ -257,7 +296,7 @@ class PsiphonCore(
         // country with no reachable server buys nothing, so the last rung lets Psiphon choose.
         put("EgressRegion", if (rung.keepsCountry) cfg.region else "")
         put("EstablishTunnelTimeoutSeconds", rung.seconds)
-        put("DataDirectory", dataDir().absolutePath)
+        put("DataDirectory", dataDir(rung.dir).absolutePath)
         put("ClientVersion", "1")
         put("TunnelProtocol", "")
         put("LocalSocksProxyPort", SOCKS_PORT)

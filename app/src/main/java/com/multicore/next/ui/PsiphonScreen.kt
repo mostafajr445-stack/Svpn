@@ -6,24 +6,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.multicore.next.core.CleanIps
 import com.multicore.next.core.PsiphonConfig
 import com.multicore.next.vpn.Status
 import com.multicore.next.vpn.VpnBus
@@ -81,6 +87,58 @@ fun PsiphonScreen(onBack: () -> Unit, onConnect: (PsiphonConfig) -> Unit, onDisc
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
             )
+
+            SectionLabel("آی‌پی تمیز (اسکن)")
+            val clean by CleanIps.state.collectAsState()
+            LaunchedEffect(Unit) { CleanIps.load(ctx) }
+            val usable = remember(clean.list) { CleanIps.usableCount(clean.list) }
+            val job = clean.job
+            Text(
+                "این اسکن آدرس‌هایلبهٔ CDN را روی خط خودتان پیدا می‌کند و به‌ترتیب آزمایش می‌کند: نخست گواهی TLS (که مال همان CDN باشد)، بعد اینکه واقعاً داده از آن بگذرد. اگر جواب داد، وصل شدن Psiphon از همان آدرس‌ها شروع می‌شود، به‌جای آدرس‌هایی که اپراتور به نام‌های Psiphon می‌دهد.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            GlassButton(
+                when {
+                    job.running -> "در حال اسکن…"
+                    usable > 0 -> "اسکن دوباره ($usable آدرس آماده)"
+                    else -> "شروع اسکن"
+                },
+                color = Tones.Psiphon.line,
+                height = 48.dp,
+                onClick = { if (!job.running) CleanIps.scan(ctx) },
+            )
+            if (job.running) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when (job.stage) {
+                            "harvest" -> "در حال پیدا کردن نام‌ها و آدرس‌ها…"
+                            "tls" -> "آزمایش TLS: ${job.done} از ${job.total} · ${job.ok} گواهی درست"
+                            "edge" -> "آزمایش داده: ${job.edgeDone} از ${job.total} · ${job.origin} پاسخ درست"
+                            else -> "در حال اسکن…"
+                        },
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { CleanIps.cancel() }) { Text("توقف") }
+                }
+            } else if (usable > 0 || clean.list.isNotEmpty()) {
+                Text(
+                    "$usable آدرس آمادهٔ وصل شدن" +
+                        (if (clean.list.isNotEmpty()) " از ${clean.list.size} آدرس آزمایش‌شده." else "."),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (job.note.isNotBlank()) {
+                Text(
+                    job.note, fontSize = 12.sp, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
             LogPanel(st.log)
         }
     }

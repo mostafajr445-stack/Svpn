@@ -72,6 +72,78 @@ data class PsiphonConfig(
 private const val PSIPHON_DIR = "psiphon"
 private const val CLEAN_DIR = "psiphon-clean"
 
+private const val RSL_KEY = "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
+private const val ENTRY_KEY = "sHuUVTWaRyh5pZwy4UguSgkwmBe0EHtJJkoF5WrxmvA="
+private const val EXCHANGE_KEY = "DpXzloJk1Hw6aSzmKKky0xcahsEHubch81Mi6K0XMlU="
+
+private val REMOTE_LIST = listOf(
+    Triple("https://s3.amazonaws.com/psiphon/web/iohq-waa4-q4dt/server_list_compressed", 0, false),
+    Triple("https://www.gpallthingsnumberweather.com/web/iohq-waa4-q4dt/server_list_compressed", 2, true),
+    Triple("https://www.storagejsstrategiesfabulous.com/web/iohq-waa4-q4dt/server_list_compressed", 2, true),
+    Triple("https://www.diamondberlingamerplanet.com/web/iohq-waa4-q4dt/server_list_compressed", 2, true),
+)
+private val OSL = listOf(
+    Triple("https://s3.amazonaws.com/psiphon/web/iohq-waa4-q4dt/osl", 0, false),
+    Triple("https://www.gpallthingsnumberweather.com/web/iohq-waa4-q4dt/osl", 2, true),
+    Triple("https://www.storagejsstrategiesfabulous.com/web/iohq-waa4-q4dt/osl", 2, true),
+    Triple("https://www.diamondberlingamerplanet.com/web/iohq-waa4-q4dt/osl", 2, true),
+)
+
+private fun urls(list: List<Triple<String, Int, Boolean>>) = JSONArray().apply {
+    list.forEach { (url, after, skip) ->
+        put(
+            JSONObject()
+                .put("URL", android.util.Base64.encodeToString(url.toByteArray(), android.util.Base64.NO_WRAP))
+                .put("OnlyAfterAttempts", after)
+                .put("SkipVerify", skip),
+        )
+    }
+}
+
+/**
+ * The config every Psiphon start in this app shares: the shipped sponsor ids, the keys the entry
+ * list is signed with, an alternate resolver the operator does not intercept, and Iran as the
+ * device region (its tactics are downloaded when the region is known).
+ *
+ * [probe] is the clean-IP real test's variant: a test lasts seconds, so it fetches no server list —
+ * a fetched list would bring in servers of other providers, and the address under test has to get
+ * the credit alone.
+ */
+internal fun psiphonBaseConfig(
+    ctx: Context,
+    socksPort: Int,
+    dataDir: File,
+    seconds: Int,
+    region: String,
+    probe: Boolean = false,
+): JSONObject = JSONObject().apply {
+    put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
+    put("SponsorId", "1111111111111111")
+    put("EgressRegion", region)
+    put("EstablishTunnelTimeoutSeconds", seconds)
+    put("DataDirectory", dataDir.absolutePath)
+    put("ClientVersion", "1")
+    put("TunnelProtocol", "")
+    put("LocalSocksProxyPort", socksPort)
+    if (probe) {
+        put("DisableRemoteServerListFetcher", true)
+    } else {
+        put("RemoteServerListURLs", urls(REMOTE_LIST))
+        put("RemoteServerListDownloadFilename", File(ctx.filesDir, "psiphon_remote_server_list").absolutePath)
+        put("ObfuscatedServerListRootURLs", urls(OSL))
+        put("ObfuscatedServerListDownloadDirectory", File(ctx.filesDir, "psiphon_osl").apply { mkdirs() }.absolutePath)
+    }
+    put("RemoteServerListSignaturePublicKey", RSL_KEY)
+    put("ServerEntrySignaturePublicKey", ENTRY_KEY)
+    put("ExchangeObfuscationKey", EXCHANGE_KEY)
+    put("DeviceRegion", "IR")
+    put("EmitDiagnosticNotices", true)
+    // A resolver the operator does not intercept, tried before the system's.
+    put("DNSResolverPreferredAlternateServers", JSONArray(listOf("208.67.222.222:5353", "9.9.9.9:9953", "208.67.220.220:5353")))
+    put("DNSResolverPreferAlternateServerProbability", 1.0)
+    put("DNSResolverAttemptsPerPreferredServer", 2)
+}
+
 /**
  * Psiphon's official tunnel-core in SOCKS mode, driven the way it has to be driven on Iran's
  * networks: the carrier null-routes Psiphon's own server addresses, so a plain run spends its
@@ -289,45 +361,13 @@ class PsiphonCore(
 
     private fun dataDir(name: String = PSIPHON_DIR): File = File(ctx.filesDir, name).apply { mkdirs() }
 
-    private fun config(rung: Rung): String = JSONObject().apply {
-        put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
-        put("SponsorId", "1111111111111111")
-        // A country the user picked gets the two cheap rungs. Pinning the whole session to a
-        // country with no reachable server buys nothing, so the last rung lets Psiphon choose.
-        put("EgressRegion", if (rung.keepsCountry) cfg.region else "")
-        put("EstablishTunnelTimeoutSeconds", rung.seconds)
-        put("DataDirectory", dataDir(rung.dir).absolutePath)
-        put("ClientVersion", "1")
-        put("TunnelProtocol", "")
-        put("LocalSocksProxyPort", SOCKS_PORT)
-        // The server list Psiphon keeps fresh, instead of living on the entries compiled into the APK.
-        put("RemoteServerListURLs", urls(REMOTE_LIST))
-        put("RemoteServerListDownloadFilename", File(ctx.filesDir, "psiphon_remote_server_list").absolutePath)
-        put("ObfuscatedServerListRootURLs", urls(OSL))
-        put("ObfuscatedServerListDownloadDirectory", File(ctx.filesDir, "psiphon_osl").apply { mkdirs() }.absolutePath)
-        put("RemoteServerListSignaturePublicKey", RSL_KEY)
-        put("ServerEntrySignaturePublicKey", ENTRY_KEY)
-        put("ExchangeObfuscationKey", EXCHANGE_KEY)
-        // Iran's own tactics (protocol choice, padding, server priority) are downloaded when the region is known.
-        put("DeviceRegion", "IR")
-        put("EmitDiagnosticNotices", true)
-        // A resolver the operator does not intercept, tried before the system's.
-        put("DNSResolverPreferredAlternateServers", JSONArray(listOf("208.67.222.222:5353", "9.9.9.9:9953", "208.67.220.220:5353")))
-        put("DNSResolverPreferAlternateServerProbability", 1.0)
-        put("DNSResolverAttemptsPerPreferredServer", 2)
-        rung.configure(this)
-    }.toString()
-
-    private fun urls(list: List<Triple<String, Int, Boolean>>) = JSONArray().apply {
-        list.forEach { (url, after, skip) ->
-            put(
-                JSONObject()
-                    .put("URL", android.util.Base64.encodeToString(url.toByteArray(), android.util.Base64.NO_WRAP))
-                    .put("OnlyAfterAttempts", after)
-                    .put("SkipVerify", skip),
-            )
-        }
-    }
+    private fun config(rung: Rung): String = psiphonBaseConfig(
+        ctx, SOCKS_PORT, dataDir(rung.dir), rung.seconds,
+        // A country the user picked gets the clean rung and the two cheap ones. Pinning the whole
+        // session to a country with no reachable server buys nothing, so the last rung lets
+        // Psiphon choose.
+        if (rung.keepsCountry) cfg.region else "",
+    ).apply { rung.configure(this) }.toString()
 
     private inner class Host(private val json: String) : PsiphonTunnel.HostService {
         override fun getContext(): Context = ctx
@@ -353,21 +393,5 @@ class PsiphonCore(
 
         /** The protocols that end on a CDN edge instead of a Psiphon address the carrier can block. */
         val FRONTED = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH", "FRONTED-MEEK-QUIC-OSSH")
-
-        val REMOTE_LIST = listOf(
-            Triple("https://s3.amazonaws.com/psiphon/web/iohq-waa4-q4dt/server_list_compressed", 0, false),
-            Triple("https://www.gpallthingsnumberweather.com/web/iohq-waa4-q4dt/server_list_compressed", 2, true),
-            Triple("https://www.storagejsstrategiesfabulous.com/web/iohq-waa4-q4dt/server_list_compressed", 2, true),
-            Triple("https://www.diamondberlingamerplanet.com/web/iohq-waa4-q4dt/server_list_compressed", 2, true),
-        )
-        val OSL = listOf(
-            Triple("https://s3.amazonaws.com/psiphon/web/iohq-waa4-q4dt/osl", 0, false),
-            Triple("https://www.gpallthingsnumberweather.com/web/iohq-waa4-q4dt/osl", 2, true),
-            Triple("https://www.storagejsstrategiesfabulous.com/web/iohq-waa4-q4dt/osl", 2, true),
-            Triple("https://www.diamondberlingamerplanet.com/web/iohq-waa4-q4dt/osl", 2, true),
-        )
-        const val RSL_KEY = "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
-        const val ENTRY_KEY = "sHuUVTWaRyh5pZwy4UguSgkwmBe0EHtJJkoF5WrxmvA="
-        const val EXCHANGE_KEY = "DpXzloJk1Hw6aSzmKKky0xcahsEHubch81Mi6K0XMlU="
     }
 }

@@ -65,11 +65,11 @@ fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun Gap(h: Int = 12) = Spacer(Modifier.height(h.dp))
 
-/** One labelled text input, shared by every settings screen. */
+/** One labelled text input, shared by every settings screen; [lines] > 1 opens it for pasting a list. */
 @Composable
-fun Field(label: String, value: String, number: Boolean = false, onChange: (String) -> Unit) {
+fun Field(label: String, value: String, number: Boolean = false, lines: Int = 1, onChange: (String) -> Unit) {
     androidx.compose.material3.OutlinedTextField(
-        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
+        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = lines <= 1,
         modifier = Modifier.fillMaxWidth(),
         keyboardOptions = if (number) {
             androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)

@@ -36,7 +36,8 @@ import javax.net.ssl.X509TrustManager
  * second Psiphon running in a second process:
  *  1. **candidates**: the fronting names Psiphon itself dials, resolved here (each address brings
  *     its neighbours — the /24, or the last 256 of an IPv6), plus random addresses from the
- *     providers' own ranges;
+ *     providers' own ranges — which of those sources, which providers, which families and how many
+ *     is the page's «تنظیمات اسکن» ([ScanOptions]);
  *  2. **TLS**: straight to `ip:443` with a random SNI, and the certificate has to be the
  *     provider's — a hijacker cannot present an Akamai certificate, which is what makes this
  *     filter honest;
@@ -44,7 +45,14 @@ import javax.net.ssl.X509TrustManager
  *     meek fronts. Psiphon's meek server answers a cookieless request with Go's
  *     `404 page not found`, so that answer proves data crosses; an edge that completes TLS and
  *     then says nothing at all is settled as dead here — that is exactly how the IPv4 edges that
- *     "answer TLS and carry nothing" are weeded out.
+ *     "answer TLS and carry nothing" are weeded out;
+ *  4. **the real test** ([realTest] / [CleanProbe]): a throwaway Psiphon given only the address,
+ *     on its own port and a fresh folder — the best of what just passed get it automatically
+ *     ([ScanOptions.realTop]), and the page can ask for it again on any selection. What comes back
+ *     is the tunnel's up-time and the ping of a whole request through it.
+ *
+ * The list keeps everything: what survived, with its ping, tappable to **choose** ([togglePin]) —
+ * and chosen addresses are all the clean rung is given ([cidrsOf]).
  */
 object CleanIps {
 
@@ -54,12 +62,17 @@ object CleanIps {
     private const val TLS_MS = 3_000
     /** Total budget for the data pre-check of one address. An answering edge takes 0.5–2 s. */
     private const val EDGE_MS = 10_000
-    private const val MAX_IPS = 500
     /** How many of the TLS-passing addresses get the data pre-check, fastest first. */
     private const val PRECHECK_TOP = 40
     private const val TLS_WORKERS = 24
     private const val EDGE_WORKERS = 16
     private const val HARVEST_WORKERS = 16
+
+    /** Where candidates may come from. */
+    private val SOURCES = setOf("names", "around", "ranges")
+    /** The choices the page offers for the two counts. */
+    val MAX_CHOICES = listOf(250, 500, 1000)
+    val REAL_CHOICES = listOf(0, 4, 6)
 
     class Provider(
         val key: String,
@@ -97,12 +110,69 @@ object CleanIps {
         ),
     )
 
+    // ── what the page asks for ──────────────────────────────────────────────────────────────────
+
+    /**
+     * One run's settings — the page's «تنظیمات اسکن», kept between runs. The defaults are what this
+     * app did before the settings existed, so an untouched page scans exactly as it used to.
+     */
+    data class ScanOptions(
+        /** Which CDNs' edges to look for. */
+        val providers: Set<String> = setOf("akamai", "fastly"),
+        /** Which address families to keep: the found names resolve to both. */
+        val families: Set<String> = setOf("v6", "v4"),
+        /** Where candidates come from: the resolved edge names, their neighbours, the providers' ranges. */
+        val sources: Set<String> = setOf("names", "around", "ranges"),
+        /** The most candidates one run may dial. */
+        val maxIps: Int = 500,
+        /** How many of the best get the real test right after the scan; 0 for none. */
+        val realTop: Int = 4,
+    )
+
+    @Volatile private var opts: ScanOptions? = null
+
+    fun options(ctx: Context): ScanOptions {
+        opts?.let { return it }
+        val p = ctx.applicationContext.getSharedPreferences("psiphon", Context.MODE_PRIVATE)
+        fun set(key: String, def: String) =
+            p.getString(key, def).orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val o = ScanOptions(
+            providers = set("clean_providers", "akamai,fastly").filter { it in PROVIDERS }.toSet()
+                .takeIf { it.isNotEmpty() } ?: setOf("akamai"),
+            families = set("clean_families", "v6,v4").filter { it == "v4" || it == "v6" }.toSet()
+                .takeIf { it.isNotEmpty() } ?: setOf("v4", "v6"),
+            sources = set("clean_sources", "names,around,ranges").filter { it in SOURCES }.toSet()
+                .takeIf { it.isNotEmpty() } ?: setOf("names"),
+            maxIps = p.getInt("clean_max", 500).takeIf { it in MAX_CHOICES } ?: 500,
+            realTop = p.getInt("clean_real", 4).takeIf { it in REAL_CHOICES } ?: 4,
+        )
+        opts = o
+        return o
+    }
+
+    fun setOptions(ctx: Context, o: ScanOptions) {
+        opts = o
+        ctx.applicationContext.getSharedPreferences("psiphon", Context.MODE_PRIVATE).edit()
+            .putString("clean_providers", o.providers.joinToString(","))
+            .putString("clean_families", o.families.joinToString(","))
+            .putString("clean_sources", o.sources.joinToString(","))
+            .putInt("clean_max", o.maxIps)
+            .putInt("clean_real", o.realTop)
+            .apply()
+    }
+
+    /** One toggle of a chip: [v] in or out, and never the last one of a group. */
+    fun toggleSet(cur: Set<String>, v: String): Set<String> =
+        if (v in cur) cur - v else cur + v
+
     // ── the list ────────────────────────────────────────────────────────────────────────────────
 
     /**
      * One address. [ok]: answered TLS with the provider's certificate. [edge]: what the data
      * pre-check said — `""` not run, `origin` Psiphon's own meek server answered (data crosses),
-     * `other` something answered, `silent` TLS completed and nothing came back at all.
+     * `other` something answered, `silent` TLS completed and nothing came back at all. [pin]: chosen
+     * by hand. [real]: the throwaway Psiphon's verdict — `null` not tested, `"ok"`, `"fail"` — with
+     * how long it took and the ping of a whole request through it.
      */
     data class Entry(
         val ip: String,
@@ -113,14 +183,22 @@ object CleanIps {
         val edge: String = "",
         val edgeMs: Long? = null,
         val testedAt: Long = 0L,
+        val pin: Boolean = false,
+        val real: String? = null,
+        val realMs: Long? = null,
+        val ping: Long? = null,
+        val egress: String? = null,
     ) {
         val v6: Boolean get() = ip.contains(':')
     }
 
-    /** What a scan is doing, for the page. */
+    /** The user's own address lines: added untested — only a test or a «انتخاب» puts one forward. */
+    data class AddResult(val added: Int, val bad: List<String>)
+
+    /** What a scan or a real test is doing, for the page. */
     data class Job(
         val running: Boolean = false,
-        /** harvest | tls | edge | done */
+        /** harvest | tls | edge | real | done */
         val stage: String = "",
         val startedAt: Long = 0L,
         val endedAt: Long = 0L,
@@ -130,6 +208,12 @@ object CleanIps {
         val edgeDone: Int = 0,
         val origin: Int = 0,
         val silent: Int = 0,
+        /** The real test's own counts and the address it is on right now. */
+        val realDone: Int = 0,
+        val realTotal: Int = 0,
+        val realOk: Int = 0,
+        val current: String = "",
+        val currentSince: Long = 0L,
         val note: String = "",
     )
 
@@ -153,19 +237,21 @@ object CleanIps {
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
 
+    /** The list on disk, as written — no sorting, no state. */
+    private fun read(ctx: Context): List<Entry> =
+        runCatching { parse(JSONArray(file(ctx).readText())) }.getOrDefault(emptyList())
+
     /** Read the list in once, for the page. */
     fun load(ctx: Context) {
         synchronized(lock) {
             if (_state.value.list.isNotEmpty()) return
-            val list: List<Entry> = runCatching { parse(JSONArray(file(ctx).readText())) }.getOrDefault(emptyList())
-            _state.value = _state.value.copy(list = sorted(list))
+            _state.value = _state.value.copy(list = sorted(read(ctx)))
         }
     }
 
     /** The list on disk is the truth: the VPN process reads what this one's scan wrote. */
     private fun reload(ctx: Context): List<Entry> {
-        val list: List<Entry> = runCatching { parse(JSONArray(file(ctx).readText())) }.getOrDefault(emptyList())
-        val ordered = sorted(list)
+        val ordered = sorted(read(ctx))
         _state.value = _state.value.copy(list = ordered)
         return ordered
     }
@@ -186,6 +272,10 @@ object CleanIps {
         put("ip", e.ip); put("provider", e.provider); put("addedAt", e.addedAt)
         put("ok", e.ok); put("tlsMs", e.tlsMs ?: -1); put("edge", e.edge)
         put("edgeMs", e.edgeMs ?: -1); put("testedAt", e.testedAt)
+        if (e.pin) put("pin", true)
+        e.real?.let { put("real", it) }
+        put("realMs", e.realMs ?: -1); put("ping", e.ping ?: -1)
+        e.egress?.let { put("egress", it) }
     }
 
     private fun parse(a: JSONArray): List<Entry> {
@@ -203,30 +293,45 @@ object CleanIps {
                 edge = o.optString("edge"),
                 edgeMs = o.optLong("edgeMs", -1).takeIf { it >= 0 },
                 testedAt = o.optLong("testedAt"),
+                pin = o.optBoolean("pin"),
+                real = o.optString("real").takeIf { it.isNotEmpty() },
+                realMs = o.optLong("realMs", -1).takeIf { it >= 0 },
+                ping = o.optLong("ping", -1).takeIf { it >= 0 },
+                egress = o.optString("egress").takeIf { it.isNotEmpty() },
             )
         }
         return out
     }
 
-    /** Working first (the pre-check's answer, then TLS speed), then the newest. */
+    /**
+     * Chosen first (they are what the rung will get), then what is known to work through the
+     * address — a whole tunnel, then carried data, then TLS — then the quickest of those.
+     */
     private fun sorted(list: List<Entry>): List<Entry> = list.sortedWith(
-        compareByDescending<Entry> { rank(it) }
+        compareByDescending<Entry> { it.pin }
+            .thenByDescending { rank(it) }
+            .thenBy { it.ping ?: Long.MAX_VALUE }
+            .thenBy { it.tlsMs ?: Long.MAX_VALUE }
             .thenByDescending { it.addedAt },
     )
 
     private fun rank(e: Entry) = when {
-        e.edge == "origin" -> 3
-        e.edge == "other" && e.ok -> 2
-        e.ok && e.edge != "silent" -> 1
+        e.real == "ok" -> 5
+        e.edge == "origin" -> 4
+        e.real == "fail" -> 1
+        e.edge == "other" && e.ok -> 3
+        e.ok && e.edge != "silent" -> 2
         else -> 0
     }
 
     // ── what Psiphon is given ───────────────────────────────────────────────────────────────────
 
     /**
-     * Rung E's `DNSResolverPreresolvedIPAddressCIDRs`: per provider id, the best [max] addresses
-     * that are not known dead, the pre-check's winners first (fastest TLS among them). Empty when
-     * there is nothing — and then the clean-IP rung is not in the ladder at all.
+     * Rung E's `DNSResolverPreresolvedIPAddressCIDRs`: the addresses chosen by hand when there are
+     * any — they alone are what the rung gets, because the user asked for them — otherwise the best
+     * [max] that are not known dead, a whole tunnel or the pre-check's winners first (the quickest
+     * of those first). Empty when there is nothing — and then the clean-IP rung is not in the
+     * ladder at all.
      */
     fun configCidrs(ctx: Context, max: Int = 8): Map<String, List<String>> = cidrsOf(reload(ctx), max)
 
@@ -234,15 +339,20 @@ object CleanIps {
     fun cidrsOf(all: List<Entry>, max: Int = 8): Map<String, List<String>> {
         val out = LinkedHashMap<String, List<String>>()
         fun cidr(e: Entry) = e.ip + if (e.v6) "/128" else "/32"
-        val proven = all.filter { it.edge == "origin" }
-        // Two proven addresses stand on their own. Until then TLS-only answers fill in — but an
-        // address the pre-check called silent never does: that is the IPv4 "carries nothing" case.
-        val good = if (proven.size >= 2) proven else all.filter { it.ok && it.edge != "silent" }
+        val pinned = all.filter { it.pin }
+        val good = if (pinned.isNotEmpty()) pinned else {
+            val proven = all.filter { it.real == "ok" || it.edge == "origin" }
+            // Two proven addresses stand on their own. Until then TLS-only answers fill in — but an
+            // address the pre-check called silent never does: that is the IPv4 "carries nothing" case.
+            if (proven.size >= 2) proven else all.filter { it.ok && it.edge != "silent" }
+        }
         for ((key, p) in PROVIDERS) {
-            good.filter { it.provider == key }.sortedBy { it.tlsMs ?: Long.MAX_VALUE }
-                .take(max)
-                .takeIf { it.isNotEmpty() }
-                ?.let { out[p.id] = it.map(::cidr) }
+            val here = good.filter { it.provider == key }
+            if (here.isEmpty()) continue
+            // A hand-picked set is taken whole; an automatic one is bounded to the fastest [max].
+            val use = if (pinned.isNotEmpty()) here
+            else here.sortedWith(compareBy<Entry> { it.ping ?: Long.MAX_VALUE }.thenBy { it.tlsMs ?: Long.MAX_VALUE }).take(max)
+            out[p.id] = use.map(::cidr)
         }
         return out
     }
@@ -252,12 +362,73 @@ object CleanIps {
     /** How many addresses the ladder would actually be given, from the list the page already holds. */
     fun usableCount(all: List<Entry>): Int = cidrsOf(all).values.sumOf { it.size }
 
-    /** The Host headers Psiphon sends through each provider's edges, from the shipped entries. */
-    fun frontingHosts(ctx: Context): Map<String, List<String>> {
-        hostsCache?.let { return it }
+    // ── choosing and adding ─────────────────────────────────────────────────────────────────────
+
+    /** «انتخاب» on a row: chosen addresses are all the clean rung gets, until they are let go. */
+    fun togglePin(ctx: Context, ip: String) {
+        val app = ctx.applicationContext
         synchronized(lock) {
-            hostsCache?.let { return it }
-            val out = LinkedHashMap<String, MutableList<String>>()
+            val list = read(app)
+            val i = list.indexOfFirst { it.ip == ip }
+            if (i < 0) return
+            val out = ArrayList(list)
+            out[i] = out[i].copy(pin = !out[i].pin)
+            save(app, out)
+            _state.value = _state.value.copy(list = sorted(out))
+        }
+    }
+
+    fun clearPins(ctx: Context) {
+        val app = ctx.applicationContext
+        synchronized(lock) {
+            val list = read(app)
+            if (list.none { it.pin }) return
+            val out = list.map { it.copy(pin = false) }
+            save(app, out)
+            _state.value = _state.value.copy(list = sorted(out))
+        }
+    }
+
+    /** The user's own addresses, one per line: they join the list untested, provider of their row's. */
+    fun addUser(ctx: Context, text: String, provider: String): AddResult {
+        val app = ctx.applicationContext
+        val key = if (provider in PROVIDERS) provider else PROVIDERS.keys.first()
+        val now = System.currentTimeMillis()
+        val good = LinkedHashSet<String>()
+        val bad = ArrayList<String>()
+        for (line in text.lineSequence()) {
+            val s = line.trim().trim(',', ';')
+            if (s.isEmpty()) continue
+            val c = canonical(s)
+            if (c == null || isBogon(c)) { bad += s; continue }
+            good += c
+        }
+        if (good.isEmpty()) return AddResult(0, bad)
+        synchronized(lock) {
+            val out = ArrayList(read(app))
+            for (ip in good) if (out.none { it.ip == ip }) out += Entry(ip, key, now)
+            save(app, out)
+            _state.value = _state.value.copy(list = sorted(out))
+        }
+        return AddResult(good.size, bad)
+    }
+
+    /** What the shipped entries say about one fronting provider: its Host headers and its entries. */
+    class Fronted(val hosts: List<String>, val entries: List<String>)
+
+    @Volatile private var frontedCache: Map<String, Fronted>? = null
+
+    /**
+     * One reading of the 1.3 MB list for every provider at once, whoever asks first: the pre-check's
+     * workers and the real test all ask, and each would otherwise parse its own copy. Keyed by
+     * Psiphon's own `frontingProviderID`.
+     */
+    fun fronted(ctx: Context): Map<String, Fronted> {
+        frontedCache?.let { return it }
+        synchronized(lock) {
+            frontedCache?.let { return it }
+            val hosts = LinkedHashMap<String, LinkedHashSet<String>>()
+            val entries = LinkedHashMap<String, ArrayList<String>>()
             runCatching {
                 val text = ctx.assets.open("server_entries.txt").bufferedReader().use { it.readText() }
                 for (line in text.lineSequence()) {
@@ -268,24 +439,30 @@ object CleanIps {
                     if (pid.isEmpty()) continue
                     val caps = json.optJSONArray("capabilities") ?: continue
                     if ((0 until caps.length()).none { caps.optString(it) == "FRONTED-MEEK" }) continue
-                    val hosts = out.getOrPut(pid) { mutableListOf() }
+                    entries.getOrPut(pid) { ArrayList() } += hex
+                    val h = hosts.getOrPut(pid) { LinkedHashSet() }
                     val many = json.optJSONArray("meekFrontingHosts")
                     if (many != null && many.length() > 0) {
-                        for (i in 0 until many.length()) {
-                            many.optString(i).takeIf { it.isNotBlank() }?.let { if (it !in hosts) hosts += it }
-                        }
+                        for (i in 0 until many.length()) many.optString(i).takeIf { it.isNotBlank() }?.let { h += it }
                     } else {
-                        json.optString("meekFrontingHost").takeIf { it.isNotBlank() }?.let { if (it !in hosts) hosts += it }
+                        json.optString("meekFrontingHost").takeIf { it.isNotBlank() }?.let { h += it }
                     }
                 }
             }
-            val res = out.mapValues { it.value.toList() }
-            hostsCache = res
+            val res = hosts.keys.union(entries.keys).associateWith { pid ->
+                Fronted(hosts[pid]?.toList() ?: emptyList(), entries[pid]?.toList() ?: emptyList())
+            }
+            frontedCache = res
             return res
         }
     }
 
-    @Volatile private var hostsCache: Map<String, List<String>>? = null
+    /** The Host headers Psiphon sends through each provider's edges, from the shipped entries. */
+    fun frontingHosts(ctx: Context): Map<String, List<String>> = fronted(ctx).mapValues { it.value.hosts }
+
+    /** The shipped entries of one provider, hex lines: what a real test of its addresses is given. */
+    fun frontedEntries(ctx: Context, providerId: String): List<String> =
+        fronted(ctx)[providerId]?.entries ?: emptyList()
 
     /** One line of server_entries.txt: hex of "ip port secret certificate {json}". */
     private fun decodeEntry(hex: String): JSONObject? {
@@ -313,7 +490,7 @@ object CleanIps {
     private fun isIp(s: String) = isV4(s) || (s.contains(':') && canonical(s) != null)
 
     /** An IP written the one way the list compares it: IPv4 as is, IPv6 compressed (RFC 5952). */
-    private fun canonical(s: String): String? {
+    internal fun canonical(s: String): String? {
         val t = s.trim()
         if (isV4(t)) return t.split('.').joinToString(".") { it.toInt().toString() }
         if (!t.contains(':') || !Regex("^[0-9A-Fa-f:.]+$").matches(t)) return null
@@ -589,7 +766,7 @@ object CleanIps {
         val j = _state.value.job
         if (j.running) {
             _state.value = _state.value.copy(
-                job = j.copy(running = false, stage = "done", endedAt = System.currentTimeMillis()),
+                job = j.copy(running = false, stage = "done", endedAt = System.currentTimeMillis(), current = ""),
             )
         }
     }
@@ -600,29 +777,45 @@ object CleanIps {
     }
 
     private fun runScan(app: Context, my: Int) {
+        val opts = options(app)
         val all = reload(app)
         val seen = all.mapTo(HashSet<String>()) { it.ip }
         val cand = ArrayList<Pair<String, String>>()
-        for ((key, p) in PROVIDERS) {
-            val seeds = harvest(p, if (key == "akamai") 200 else 4, my)
+        for (key in opts.providers) {
+            val p = PROVIDERS[key] ?: continue
+            // The neighbours hang off the found names, so the names are resolved either way when
+            // either of the two is on; only «نام‌ها» itself puts the found addresses in the list.
+            val needSeeds = "names" in opts.sources || "around" in opts.sources
+            val seeds = if (needSeeds) harvest(p, if (key == "akamai") 200 else 4, my) else emptyList()
             if (!mine(my)) return
             val around = ArrayList<String>()
-            for (ip in seeds) {
-                if (ip.contains(':')) around += expandV6(ip) else around += expandV4(ip, 24)
+            if ("around" in opts.sources) {
+                for (ip in seeds) {
+                    if (ip.contains(':')) { if ("v6" in opts.families) around += expandV6(ip) }
+                    else if ("v4" in opts.families) around += expandV4(ip, 24)
+                }
             }
-            val ranges = sampleRanges(p, MAX_IPS / 3)
+            val ranges = if ("ranges" in opts.sources && "v4" in opts.families) {
+                sampleRanges(p, opts.maxIps / 3)
+            } else emptyList()
+            val own = if ("names" in opts.sources) {
+                seeds.filter { if (it.contains(':')) "v6" in opts.families else "v4" in opts.families }
+            } else emptyList()
             // The found edges themselves first, then their own ranges, then neighbours shuffled so
             // one cluster does not take the whole budget.
             val aroundShuffled = around.toMutableList().also { Collections.shuffle(it, rnd) }
-            val order = seeds + ranges + aroundShuffled
+            val order = own + ranges + aroundShuffled
             for (ip in order) if (ip !in seen && !isBogon(ip)) { seen += ip; cand += ip to key }
         }
         if (!mine(my)) return
-        val list = cand.take(MAX_IPS)
+        val list = cand.take(opts.maxIps)
         publish {
             it.copy(
                 stage = "tls", total = list.size, done = 0, ok = 0, edgeDone = 0, origin = 0, silent = 0,
-                note = if (list.isEmpty()) "نامی حل نشد؛ اینترنت یا DNS این گوشی را بررسی کنید." else "",
+                realDone = 0, realTotal = 0, realOk = 0, current = "",
+                note = if (list.isEmpty()) {
+                    "هیچ آدرسی پیدا نشد؛ منبع یا خانوادهٔ دیگری را هم انتخاب کنید، یا DNS این گوشی را بررسی کنید."
+                } else "",
             )
         }
         if (list.isEmpty()) return
@@ -647,7 +840,8 @@ object CleanIps {
         if (!mine(my)) return
         val now = System.currentTimeMillis()
         val fresh = found.toList()
-        save(app, merge(all, fresh, now))
+        // Re-read at the write: a «انتخاب» tapped while the scan ran must not be written over.
+        save(app, merge(reload(app), fresh, now))
         if (fresh.isEmpty()) return
 
         // ── stage 2: the data pre-check on the fastest of each family ──
@@ -682,6 +876,83 @@ object CleanIps {
         }
         if (!mine(my)) return
         save(app, applyEdges(reload(app), verdicts, System.currentTimeMillis()))
+
+        // ── stage 3: «سنجش واقعی» — the best of what just passed get a throwaway Psiphon ──
+        if (opts.realTop <= 0) return
+        val freshIps = fresh.mapTo(HashSet()) { it.first }
+        val best = sorted(reload(app)).filter { it.ip in freshIps && it.ok }
+        val realPick = best.filter { it.v6 }.take((opts.realTop + 1) / 2) +
+            best.filter { !it.v6 }.take(opts.realTop / 2)
+        if (realPick.isEmpty()) return
+        runReal(app, my, realPick.map { it.ip })
+    }
+
+    /**
+     * «سنجش واقعی» of [ips], one after another: each gets a throwaway Psiphon of its own — its own
+     * port, a fresh folder, only that address. The list keeps every verdict with its ping.
+     */
+    fun realTest(ctx: Context, ips: List<String>) {
+        val app = ctx.applicationContext
+        if (ips.isEmpty()) return
+        synchronized(lock) { if (_state.value.job.running) return }
+        val my = ++gen
+        _state.value = _state.value.copy(
+            job = Job(running = true, stage = "real", startedAt = System.currentTimeMillis(), realTotal = ips.size),
+        )
+        runner.execute {
+            try {
+                runReal(app, my, ips)
+            } catch (t: Throwable) {
+                if (mine(my)) publish { it.copy(note = t.message ?: t.javaClass.simpleName) }
+            } finally {
+                if (mine(my)) {
+                    publish {
+                        it.copy(running = false, stage = "done", endedAt = System.currentTimeMillis(), current = "")
+                    }
+                }
+            }
+        }
+    }
+
+    /** One test after another; every write checks the run is still the current one. */
+    private fun runReal(app: Context, my: Int, ips: List<String>) {
+        publish { it.copy(stage = "real", realTotal = ips.size, realDone = 0, realOk = 0, current = "") }
+        var done = 0
+        var ok = 0
+        for (ip in ips) {
+            if (!mine(my)) return
+            val entry = read(app).firstOrNull { it.ip == ip }
+            val provider = entry?.let { PROVIDERS[it.provider] }
+            if (entry == null || provider == null) {
+                done++
+                publish { it.copy(realDone = done, realOk = ok) }
+                continue
+            }
+            publish {
+                it.copy(current = ip, currentSince = System.currentTimeMillis(), realDone = done, realOk = ok)
+            }
+            val r = CleanProbe.test(app, ip, provider.id) { mine(my) }
+            if (!mine(my)) return
+            done++
+            if (r.ok) ok++
+            save(app, applyReal(read(app), ip, r, System.currentTimeMillis()))
+            publish { it.copy(realDone = done, realOk = ok, current = "") }
+        }
+    }
+
+    /** Writes the real test's verdict into one row; a fresh verdict replaces the old one. */
+    private fun applyReal(all: List<Entry>, ip: String, r: CleanProbe.Outcome, now: Long): List<Entry> {
+        val i = all.indexOfFirst { it.ip == ip }
+        if (i < 0) return all
+        val out = ArrayList(all)
+        out[i] = out[i].copy(
+            real = if (r.ok) "ok" else "fail",
+            realMs = r.ms,
+            ping = if (r.ok) r.pingMs else null,
+            egress = if (r.ok) r.egress else null,
+            testedAt = now,
+        )
+        return sorted(out)
     }
 
     /** Writes the TLS results into the list, bounded to [MAX_KEEP]. */

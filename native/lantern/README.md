@@ -43,8 +43,6 @@ the NDK itself is not part of this repo. Two things make the loader find it:
   `$ORIGIN` (same directory as the executable).
 * `LanternCore` sets `LD_LIBRARY_PATH` to `nativeLibraryDir` before exec'ing.
 
-The `lite` flavor excludes `libc++_shared.so` together with `liblantern.so`.
-
 ## Verified
 
 On Android (arm64, untrusted app uid): config and server list fetched, `[lantern] listening`

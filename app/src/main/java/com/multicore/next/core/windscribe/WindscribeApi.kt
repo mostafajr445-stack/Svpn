@@ -457,8 +457,13 @@ object WindscribeApi {
         val t = raw.trim()
         if (!t.matches(Regex("^[A-Za-z0-9+/\\s]+={0,2}$"))) return raw
         val text = runCatching { String(Base64.decode(t, Base64.DEFAULT), Charsets.UTF_8) }.getOrNull() ?: return raw
-        val readable = text.isNotBlank() && text.all { it == '\n' || it == '\r' || it == '\t' || it in ' '..'~' }
-        return if (readable && text.contains('\n')) text else raw
+        // Windscribe rotates between at least two alphabets: ASCII slant lines (`#+|=-O`) and
+        // Unicode blocks (`█`). The old check only allowed printable ASCII, so a block challenge
+        // stayed base64 and was shown to the user as an endless code string.
+        val art = text.trimEnd('\n', '\r')
+        val glyphs = art.filterNot { it.isWhitespace() }
+        val readable = glyphs.isNotEmpty() && glyphs.none { Character.isISOControl(it) || it == '\uFFFD' }
+        return if (readable && art.contains('\n')) art else raw
     }
 }
 

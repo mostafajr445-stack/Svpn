@@ -41,20 +41,20 @@ import com.multicore.next.vpn.VpnBus
 private class Station(val id: CoreId?, val title: String, val sub: String, val tone: Tone)
 
 private val ALL_STATIONS = listOf(
-    // Shipped lines: id set, gated per product flavour by BuildConfig.CORES.
+    // Shipped lines: id set, gated by BuildConfig.CORES.
     Station(CoreId.PSIPHON, "Psiphon", "تونل Psiphon، کشور خروجی و آی‌پی تمیز", Tones.Psiphon),
     Station(CoreId.AETHER, "Aether", "WARP: MASQUE / WireGuard", Tones.Aether),
     Station(CoreId.LANTERN, "Lantern", "پروکسی لنترن", Tones.Lantern),
     Station(CoreId.MASTERDNS, "Master DNS", "تونل از راه DNS", Tones.MasterDns),
     Station(CoreId.WINDSCRIBE, "Windscribe", "WireGuard با حساب خودتان، از راه کلادفلر", Tones.Windscribe),
-    // Roadmap: not built yet (id == null). Always shown, never flavour-gated.
+    // Roadmap: not built yet (id == null). Always shown, never gated by CORES.
     Station(null, "WireGuard", "به‌زودی", Tones.Roadmap),
     Station(null, "V2Ray", "به‌زودی", Tones.Roadmap),
     Station(null, "OpenVPN", "به‌زودی", Tones.Roadmap),
     Station(null, "Proton", "به‌زودی", Tones.Roadmap),
 )
 
-/** The lines this build carries (BuildConfig.CORES, set per product flavour).
+/** The lines this build carries (BuildConfig.CORES).
  *  A station with no id is roadmap-only, so it is always shown. */
 private val STATIONS = ALL_STATIONS.filter { s ->
     val id = s.id ?: return@filter true

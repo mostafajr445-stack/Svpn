@@ -51,7 +51,6 @@ import com.multicore.next.core.windscribe.WsAccount
 import com.multicore.next.core.windscribe.WsApiException
 import com.multicore.next.core.windscribe.WsKeys
 import com.multicore.next.core.windscribe.WsLocation
-import com.multicore.next.core.windscribe.WsWgAddress
 import com.multicore.next.vpn.Status
 import com.multicore.next.vpn.VpnBus
 import kotlinx.coroutines.Dispatchers
@@ -216,17 +215,17 @@ fun WindscribeScreen(onBack: () -> Unit, onConnect: (Bundle) -> Unit, onDisconne
                 val pub = WsKeys.encode(WsKeys.publicKey(WsKeys.decode(key)))
                 val device = WindscribeStore.deviceId(ctx)
                 val init = WindscribeApi.wgInit(a.session, pub, device)
-                val answered = runCatching { WindscribeApi.wgConnect(a.session, pub, node.hostname, device) }
-                    .getOrElse { WsWgAddress("", "") }
-                val address = WindscribeApi.tunnelAddress(pub, init, answered)
+                // The official client derives the tunnel address from the key and the CIDR pool;
+                // `WgConfigs/connect` is legacy and not needed (nor guaranteed) on current accounts.
+                val address = WindscribeApi.tunnelAddress(pub, init)
                 WindscribeConfig(
-                    endpoint = node.ip,
+                    endpoint = WindscribeApi.resolveEndpoint(node.ip),
                     port = WindscribeApi.WG_PORT,
                     publicKey = loc.wgPublicKey,
                     presharedKey = init.presharedKey,
                     privateKey = key,
                     address = address,
-                    dns = WindscribeApi.dns(answered),
+                    dns = WindscribeApi.dns(),
                     viaCloudflare = viaCf,
                     label = "${Countries.name(loc.country)} · ${loc.label}",
                 )
@@ -430,7 +429,6 @@ fun WindscribeScreen(onBack: () -> Unit, onConnect: (Bundle) -> Unit, onDisconne
                 )
             }
 
-            SectionLabel("لاگ زنده")
             LogPanel(st.log)
             Spacer(Modifier.size(16.dp))
         }
@@ -480,6 +478,6 @@ private fun friendly(e: Throwable): String = when (e) {
 
 private fun gb(bytes: Long): String {
     val g = bytes / 1_073_741_824.0
-    return if (g >= 10 || g == Math.floor(g)) String.format(Locale.US, "%.0f GB", g)
-    else String.format(Locale.US, "%.1f GB", g)
+    return if (g >= 10 || g == Math.floor(g)) "%.0f GB".format(Locale.US, g)
+    else "%.1f GB".format(Locale.US, g)
 }

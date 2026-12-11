@@ -130,14 +130,23 @@ class NextVpnService : VpnService() {
             log("تونل ترافیک را حمل می‌کند؛ ساخت مسیر دستگاه")
 
             // Our own process (the core's DNS traffic) must stay OUTSIDE the tunnel, or it loops.
+            // Windscribe hands out its own in-tunnel resolver and a 1280-byte interface; using
+            // them keeps DNS inside the session instead of leaking to a public resolver the
+            // provider may not expect.
+            val mtu = if (kind == CoreKind.WINDSCRIBE) 1280 else MTU
+            val dns = if (kind == CoreKind.WINDSCRIBE) {
+                cfg.getString("dns").orEmpty().ifBlank { "10.255.255.1" }
+            } else {
+                "1.1.1.1"
+            }
             val t = Builder()
                 .setSession("Svpn")
-                .setMtu(MTU)
+                .setMtu(mtu)
                 .addAddress("10.0.0.2", 32)
                 .addRoute("0.0.0.0", 0)
                 .addAddress("fd00:1:2:3:4:5:6:2", 128)
                 .addRoute("::", 0)
-                .addDnsServer("1.1.1.1")
+                .addDnsServer(dns)
                 .addDisallowedApplication(packageName)
                 .establish() ?: error("اندروید تونل VPN را نساخت (مجوز VPN داده شده؟)")
             tun = t
@@ -148,7 +157,7 @@ class NextVpnService : VpnService() {
             // pushing "connecting" back over it is what made a live session look like it regressed.
             if (status != Status.CONNECTED) set(Status.CONNECTING, phase(kind), up, down)
 
-            val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, MTU.toChar(), 0, 0)
+            val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, mtu.toChar(), 0, 0)
             log("tun2proxy تمام شد (کد $rc)")
             if (live(gen)) shutdown("تونل بسته شد (کد $rc)")
         } catch (e: Throwable) {

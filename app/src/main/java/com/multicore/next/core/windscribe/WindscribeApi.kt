@@ -121,8 +121,16 @@ object WindscribeApi {
     // ── inventory ──────────────────────────────────────────────────────────────────────────────
 
     fun locations(token: String, premium: Boolean, hash: String): List<WsLocation> {
-        // The account inventory: locations carry the WireGuard public key, servers carry ip3 —
-        // the address the official client dials. Joined by datacenter id.
+        // The account inventory is richer — servers carry `ip3`, the address the official client
+        // dials — but older accounts and the free tier still answer the public mobile list. Try the
+        // account inventory first, then fall back to the list every build can read.
+        val modern = runCatching { inventoryLocations(token, premium) }.getOrDefault(emptyList())
+        if (modern.isNotEmpty()) return modern
+        return mobV2(premium, hash)
+    }
+
+    private fun inventoryLocations(token: String, premium: Boolean): List<WsLocation> {
+        // Locations carry the WireGuard public key; servers carry ip3. Joined by datacenter id.
         val locRoot = call("GET", Kind.API, "Inventory/locations", token, emptyList())
             .getJSONObject("data")
         val srvRoot = call("GET", Kind.API, "Inventory/servers", token, emptyList())
@@ -172,11 +180,48 @@ object WindscribeApi {
         return out.distinctBy { it.datacenterId }
     }
 
+    /**
+     * The public mobile inventory. Datacenters describe their WireGuard key and hostname, but the
+     * node list is empty — the hostname is both the name the API expects and the endpoint Xray
+     * resolves outside the tunnel.
+     */
+    private fun mobV2(premium: Boolean, hash: String): List<WsLocation> {
+        val path = "serverlist/mob-v2/${if (premium) 1 else 0}/${hash.ifBlank { "0" }}"
+        val raw = callRaw("GET", Kind.ASSETS, path, null, emptyList(), signed = false)
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        val out = mutableListOf<WsLocation>()
+        for (i in 0 until arr.length()) {
+            val loc = arr.optJSONObject(i) ?: continue
+            if (!premium && num(loc.opt("premium_only")) != 0L) continue
+            if (loc.has("status") && num(loc.opt("status")) != 1L) continue
+            val groups = loc.optJSONArray("groups") ?: continue
+            for (j in 0 until groups.length()) {
+                val g = groups.optJSONObject(j) ?: continue
+                if (!premium && num(g.opt("pro")) != 0L) continue
+                val key = g.optString("wg_pubkey")
+                if (!WsKeys.isKey(key)) continue
+                val host = g.optString("wg_endpoint").trim()
+                if (host.isEmpty()) continue
+                out += WsLocation(
+                    datacenterId = num(g.opt("id")).toInt(),
+                    country = loc.optString("country_code").uppercase(),
+                    region = loc.optString("name"),
+                    city = g.optString("city"),
+                    nick = g.optString("nick"),
+                    wgPublicKey = key,
+                    nodes = listOf(WsNode(host, host, num(g.opt("link_speed")).toInt())),
+                )
+            }
+        }
+        return out.distinctBy { it.datacenterId }
+    }
+
     /** WireGuard PSK and address pool for this account's public key. */
     fun wgInit(token: String, publicKey: String, deviceId: String): WsWgInit {
         val data = call(
             "POST", Kind.API, "WgConfigs/init", token,
-            listOf("wg_pubkey" to publicKey, "device_id" to deviceId, "force_init" to ""),
+            listOf("wg_pubkey" to publicKey, "device_id" to deviceId),
         ).getJSONObject("data")
         val c = data.getJSONObject("config")
         val psk = c.optString("PresharedKey")
@@ -252,14 +297,28 @@ object WindscribeApi {
         return "${(ip ushr 24) and 0xFF}.${(ip ushr 16) and 0xFF}.${(ip ushr 8) and 0xFF}.${ip and 0xFF}/32"
     }
 
-    fun tunnelAddress(publicKey: String, init: WsWgInit, answered: WsWgAddress): String {
-        if (answered.address.isNotBlank()) return answered.address.split(',').first().trim()
-        val cidr = init.cidrs.firstOrNull() ?: "172.16.0.0/24"
+    fun tunnelAddress(publicKey: String, init: WsWgInit): String {
+        val cidr = init.cidrs.firstOrNull() ?: "100.64.0.0/10"
         return deriveAddress(publicKey, cidr)
     }
 
-    fun dns(answered: WsWgAddress): String =
-        answered.dns.ifBlank { DEFAULT_DNS }.split(',').first().trim()
+    fun dns(): String = DEFAULT_DNS
+
+    private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+    /**
+     * The WireGuard endpoint is dialled from a process outside the tunnel. The account inventory
+     * already carries an address (`ip3`); the public list carries a hostname, resolved here so the
+     * core never has to ask a filtered resolver once the tunnel is coming up.
+     */
+    fun resolveEndpoint(host: String): String {
+        val h = host.trim()
+        if (h.isEmpty() || IPV4.matches(h) || h.contains(':')) return h
+        return runCatching {
+            java.net.InetAddress.getAllByName(h)
+                .firstOrNull { it is java.net.Inet4Address }?.hostAddress ?: h
+        }.getOrDefault(h)
+    }
 
     // ── transport ─────────────────────────────────────────────────────────────────────────────
 

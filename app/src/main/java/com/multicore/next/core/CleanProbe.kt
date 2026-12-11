@@ -37,7 +37,7 @@ object CleanProbe {
     const val CLEAN_MS = 25_000
 
     /** One HTTPS request through the tunnel: setup included, which is what makes it a number to feel. */
-    private const val TRACE_MS = 12_000
+    private const val TRACE_MS = 12_000L
     private const val TRACE_HOST = "www.cloudflare.com"
 
     data class Outcome(

@@ -46,11 +46,14 @@ object WindscribeStore {
 
     fun clearAccount(ctx: Context) {
         val s = p(ctx)
-        val user = s.getString("username", "").orEmpty()
+        val user = s.getString("username", "").orEmpty().trim().lowercase()
         val edit = s.edit()
             .remove("username").remove("session").remove("premium").remove("status")
             .remove("used").remove("max").remove("loc_hash").remove("email")
-        if (user.isNotBlank()) edit.remove("key_$user")
+        if (user.isNotBlank()) {
+            edit.remove("key_$user")
+            edit.remove("wg_${user}_psk").remove("wg_${user}_allowed").remove("wg_${user}_cidrs")
+        }
         edit.commit()
     }
 
@@ -71,6 +74,27 @@ object WindscribeStore {
         val fresh = WsKeys.encode(WsKeys.newPrivateKey())
         s.edit().putString(name, fresh).commit()
         return fresh
+    }
+
+    /** The registered WireGuard parameters, reused when `WgConfigs/init` is unavailable. */
+    fun wgInit(ctx: Context, username: String): WsWgInit? {
+        val s = p(ctx)
+        val pre = "wg_${username.trim().lowercase()}_"
+        val psk = s.getString(pre + "psk", null) ?: return null
+        if (!WsKeys.isKey(psk)) return null
+        val cidrs = s.getString(pre + "cidrs", "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val allowed = s.getString(pre + "allowed", "0.0.0.0/0").orEmpty()
+        return WsWgInit(psk, allowed.ifBlank { "0.0.0.0/0" }, cidrs)
+    }
+
+    fun saveWgInit(ctx: Context, username: String, init: WsWgInit) {
+        val pre = "wg_${username.trim().lowercase()}_"
+        p(ctx).edit()
+            .putString(pre + "psk", init.presharedKey)
+            .putString(pre + "allowed", init.allowedIps)
+            .putString(pre + "cidrs", init.cidrs.joinToString(","))
+            .commit()
     }
 
     fun serversJson(ctx: Context): String = p(ctx).getString("servers", "").orEmpty()

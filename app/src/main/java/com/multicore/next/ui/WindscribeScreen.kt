@@ -214,7 +214,25 @@ fun WindscribeScreen(onBack: () -> Unit, onConnect: (Bundle) -> Unit, onDisconne
                 val key = WindscribeStore.privateKey(ctx, a.username)
                 val pub = WsKeys.encode(WsKeys.publicKey(WsKeys.decode(key)))
                 val device = WindscribeStore.deviceId(ctx)
-                val init = WindscribeApi.wgInit(a.session, pub, device)
+                val cached = WindscribeStore.wgInit(ctx, a.username)
+                // Registration is idempotent while the key stays the same; retry PSK generation
+                // once (1310) and, when the account is out of key slots (1313), ask the API to
+                // drop the oldest key. If the call still fails, a previously registered PSK can
+                // still open the tunnel.
+                val fresh = runCatching {
+                    try {
+                        WindscribeApi.wgInit(a.session, pub, device)
+                    } catch (e: WsApiException) {
+                        when (e.code) {
+                            1310 -> WindscribeApi.wgInit(a.session, pub, device)
+                            1313 -> WindscribeApi.wgInit(a.session, pub, device, force = true)
+                            else -> throw e
+                        }
+                    }
+                }.getOrNull()
+                val init = fresh ?: cached
+                    ?: throw WsApiException(-1, "Windscribe کانفیگ WireGuard را برنگرداند")
+                if (fresh != null) WindscribeStore.saveWgInit(ctx, a.username, fresh)
                 // The official client derives the tunnel address from the key and the CIDR pool;
                 // `WgConfigs/connect` is legacy and not needed (nor guaranteed) on current accounts.
                 val address = WindscribeApi.tunnelAddress(pub, init)

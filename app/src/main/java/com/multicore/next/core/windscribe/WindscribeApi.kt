@@ -218,11 +218,10 @@ object WindscribeApi {
     }
 
     /** WireGuard PSK and address pool for this account's public key. */
-    fun wgInit(token: String, publicKey: String, deviceId: String): WsWgInit {
-        val data = call(
-            "POST", Kind.API, "WgConfigs/init", token,
-            listOf("wg_pubkey" to publicKey, "device_id" to deviceId),
-        ).getJSONObject("data")
+    fun wgInit(token: String, publicKey: String, deviceId: String, force: Boolean = false): WsWgInit {
+        val params = mutableListOf("wg_pubkey" to publicKey, "device_id" to deviceId)
+        if (force) params += "force_init" to "1"
+        val data = call("POST", Kind.API, "WgConfigs/init", token, params).getJSONObject("data")
         val c = data.getJSONObject("config")
         val psk = c.optString("PresharedKey")
         if (!WsKeys.isKey(psk)) throw WsApiException(-1, "Windscribe کلید WireGuard برنگرداند")
@@ -400,6 +399,10 @@ object WindscribeApi {
                 // 5xx is a broken route, not an API answer: try the next host.
                 if (code in 500..599) continue
                 if (body.isBlank()) continue
+                // A block page or captive portal answers with HTML on 200/403; that is not the
+                // API speaking, so the backup domain still deserves a turn.
+                val head = body.trimStart()
+                if (!head.startsWith("{") && !head.startsWith("[")) continue
                 return body
             } catch (e: IOException) {
                 last = e

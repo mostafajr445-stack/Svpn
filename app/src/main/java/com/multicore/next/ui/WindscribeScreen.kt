@@ -205,6 +205,7 @@ fun WindscribeScreen(onBack: () -> Unit, onConnect: (Bundle) -> Unit, onDisconne
     }
 
     fun connect() {
+        if (busy) return
         val a = account ?: return
         val loc = selected ?: run { failure = "سروری برای اتصال نیست؛ فهرست را تازه کنید."; return }
         val node = loc.best ?: run { failure = "این سرور گرهٔ سالمی ندارد."; return }

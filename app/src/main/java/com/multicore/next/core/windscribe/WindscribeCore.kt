@@ -269,7 +269,11 @@ class WindscribeCore(
         if (!stopping) onExit(code)
     }
 
-    /** SOCKS5 CONNECT to a real HTTP endpoint; true only when a response came back. */
+    /**
+     * SOCKS5 CONNECT to a real HTTP endpoint; true only when a response came back. The address is
+     * an IP literal on purpose: the core can then be proved without relying on a Go resolver that
+     * may have no `/etc/resolv.conf` in an Android app sandbox.
+     */
     private fun probeOnce(): Boolean = runCatching {
         Socket().use { s ->
             s.soTimeout = 6_000
@@ -279,9 +283,9 @@ class WindscribeCore(
             out.write(byteArrayOf(0x05, 0x01, 0x00)); out.flush()
             if (!exact(inp, 2).contentEquals(byteArrayOf(0x05, 0x00))) return false
 
-            val host = "www.gstatic.com"
-            out.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, host.length.toByte()) + host.toByteArray() +
-                byteArrayOf(0x00, 0x50))
+            val host = "one.one.one.one"
+            // ATYP 0x01, 1.1.1.1, port 80. A plain HTTP answer proves the tunnel carries packets.
+            out.write(byteArrayOf(0x05, 0x01, 0x00, 0x01, 1, 1, 1, 1, 0x00, 0x50))
             out.flush()
             val head = exact(inp, 4)
             if (head.size != 4 || head[1] != 0x00.toByte()) return false
@@ -294,10 +298,12 @@ class WindscribeCore(
             }
             if (exact(inp, skip + 2).isEmpty()) return false
 
-            out.write("GET /generate_204 HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray())
+            out.write("GET / HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray())
             out.flush()
             val status = BufferedReader(InputStreamReader(inp, Charsets.US_ASCII)).readLine().orEmpty()
-            status.contains(" 204") || status.contains(" 200") || status.contains(" 301")
+            status.startsWith("HTTP/") &&
+                (status.contains(" 200") || status.contains(" 204") || status.contains(" 301") ||
+                    status.contains(" 302") || status.contains(" 308"))
         }
     }.getOrDefault(false)
 

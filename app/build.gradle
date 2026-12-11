@@ -34,12 +34,12 @@ android {
     productFlavors {
         lite {
             dimension 'cores'
-            buildConfigField 'String', 'CORES', '"psiphon,aether"'
+            buildConfigField 'String', 'CORES', '"psiphon,aether,windscribe"'
         }
         full {
             dimension 'cores'
             applicationIdSuffix '.full'
-            buildConfigField 'String', 'CORES', '"psiphon,aether,masterdns,lantern"'
+            buildConfigField 'String', 'CORES', '"psiphon,aether,masterdns,lantern,windscribe"'
         }
     }
 

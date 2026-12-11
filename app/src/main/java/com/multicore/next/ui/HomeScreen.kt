@@ -46,11 +46,11 @@ private val ALL_STATIONS = listOf(
     Station(CoreId.AETHER, "Aether", "WARP: MASQUE / WireGuard", Tones.Aether),
     Station(CoreId.LANTERN, "Lantern", "پروکسی لنترن", Tones.Lantern),
     Station(CoreId.MASTERDNS, "Master DNS", "تونل از راه DNS", Tones.MasterDns),
+    Station(CoreId.WINDSCRIBE, "Windscribe", "WireGuard با حساب خودتان، از راه کلادفلر", Tones.Windscribe),
     // Roadmap: not built yet (id == null). Always shown, never flavour-gated.
     Station(null, "WireGuard", "به‌زودی", Tones.Roadmap),
     Station(null, "V2Ray", "به‌زودی", Tones.Roadmap),
     Station(null, "OpenVPN", "به‌زودی", Tones.Roadmap),
-    Station(null, "Windscribe", "به‌زودی", Tones.Roadmap),
     Station(null, "Proton", "به‌زودی", Tones.Roadmap),
 )
 

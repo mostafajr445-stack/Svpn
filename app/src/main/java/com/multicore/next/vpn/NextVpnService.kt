@@ -23,6 +23,8 @@ import com.multicore.next.core.LanternCore
 import com.multicore.next.core.MasterDnsRunner
 import com.multicore.next.core.SocksCore
 import com.multicore.next.core.MdnsConfig
+import com.multicore.next.core.windscribe.WindscribeConfig
+import com.multicore.next.core.windscribe.WindscribeCore
 
 /**
  * The one VPN service. A core (today Master DNS) offers a local SOCKS5 port; the TUN is bridged to
@@ -99,6 +101,7 @@ class NextVpnService : VpnService() {
             val r: SocksCore = when (kind) {
                 CoreKind.LANTERN -> LanternCore(this, onLine, onConnected = connectedNow, onExit = exited)
                 CoreKind.AETHER -> AetherCore(this, AetherConfig.fromBundle(cfg), onLine, onConnected = connectedNow, onExit = exited)
+                CoreKind.WINDSCRIBE -> WindscribeCore(this, WindscribeConfig.fromBundle(cfg), onLine, onConnected = connectedNow, onExit = exited)
                 CoreKind.PSIPHON -> PsiphonCore(this, PsiphonConfig.fromBundle(cfg), { fd -> protect(fd) }, onLine, onConnected = connectedNow, onExit = exited)
                 else -> {
                     val m = MdnsConfig.fromBundle(cfg)
@@ -158,6 +161,7 @@ class NextVpnService : VpnService() {
         CoreKind.LANTERN -> "دریافت فهرست سرورها…"
         CoreKind.PSIPHON -> "پیدا کردن راه خروج از Psiphon…"
         CoreKind.AETHER -> "جست‌وجوی سرور WARP…"
+        CoreKind.WINDSCRIBE -> "آماده‌سازی WireGuard و مسیر عبور…"
         else -> "جست‌وجوی resolver سالم…"
     }
 
@@ -174,6 +178,8 @@ class NextVpnService : VpnService() {
         // Aether's own probe used to be allowed ~2 minutes after the port opened; gating the TUN
         // on it must not make a slow-but-working WARP handshake look like a failure.
         CoreKind.AETHER -> 120_000L
+        // WARP has to come up first (up to 90 s), then the WireGuard handshake and its proof.
+        CoreKind.WINDSCRIBE -> 200_000L
         else -> 30_000L
     }
 

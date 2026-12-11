@@ -24,8 +24,10 @@ object CoreKind {
     const val LANTERN = "lantern"
     const val PSIPHON = "psiphon"
     const val AETHER = "aether"
+    const val WINDSCRIBE = "windscribe"
 
     fun title(kind: String) = when (kind) {
-        MASTERDNS -> "Master DNS"; LANTERN -> "Lantern"; PSIPHON -> "Psiphon"; AETHER -> "Aether"; else -> kind
+        MASTERDNS -> "Master DNS"; LANTERN -> "Lantern"; PSIPHON -> "Psiphon"; AETHER -> "Aether"
+        WINDSCRIBE -> "Windscribe"; else -> kind
     }
 }

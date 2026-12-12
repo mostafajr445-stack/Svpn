@@ -42,7 +42,7 @@ private class Station(val id: CoreId?, val title: String, val sub: String, val t
 
 private val ALL_STATIONS = listOf(
     // Shipped lines: id set, gated by BuildConfig.CORES.
-    Station(CoreId.PSIPHON, "Psiphon", "تونل Psiphon، کشور خروجی و آی‌پی تمیز", Tones.Psiphon),
+    Station(CoreId.PSIPHON, "Psiphon", "تونل Psiphon، پروتکل اتصال، پراکسی و لبهٔ CDN", Tones.Psiphon),
     Station(CoreId.AETHER, "Aether", "WARP: MASQUE / WireGuard", Tones.Aether),
     Station(CoreId.LANTERN, "Lantern", "پروکسی لنترن", Tones.Lantern),
     Station(CoreId.MASTERDNS, "Master DNS", "تونل از راه DNS", Tones.MasterDns),

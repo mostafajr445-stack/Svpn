@@ -11,13 +11,111 @@ import java.io.File
 data class PsiphonConfig(
     /** Exit country (EgressRegion); "" for the best one Psiphon can actually reach. */
     val region: String = "",
+    /** Which protocols a session may use: the [MODE_AUTO] ladder, [MODE_DIRECT] or [MODE_CDN]. */
+    val mode: String = MODE_AUTO,
+    /** An upstream proxy: [PROXY_OFF], [PROXY_SYSTEM] or [PROXY_MANUAL]. */
+    val proxy: String = PROXY_OFF,
+    /** The manual proxy's address and port; ignored unless [proxy] is [PROXY_MANUAL]. */
+    val proxyHost: String = "",
+    val proxyPort: String = "",
+    /** Credentials for the proxy, sent only when they are wanted and the user name is set. */
+    val proxyAuth: Boolean = false,
+    val proxyUser: String = "",
+    val proxyPass: String = "",
+    val proxyDomain: String = "",
+    /** Expert override: JSON of fronting provider id to that CDN's box of edge addresses. */
+    val edges: String = "{}",
+    /** Expert override: replacement fronting names, one per line — the dial address, and the SNI. */
+    val frontNames: String = "",
 ) {
     fun toBundle() = Bundle().apply {
         putString("region", region)
+        putString("mode", mode)
+        putString("proxy", proxy)
+        putString("proxyHost", proxyHost)
+        putString("proxyPort", proxyPort)
+        putBoolean("proxyAuth", proxyAuth)
+        putString("proxyUser", proxyUser)
+        putString("proxyPass", proxyPass)
+        putString("proxyDomain", proxyDomain)
+        putString("edges", edges)
+        putString("frontNames", frontNames)
+    }
+
+    /** The page's own copy of these choices, written on every edit. */
+    fun save(ctx: Context) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString("region", region)
+            .putString("mode", mode)
+            .putString("proxy", proxy)
+            .putString("proxyHost", proxyHost)
+            .putString("proxyPort", proxyPort)
+            .putBoolean("proxyAuth", proxyAuth)
+            .putString("proxyUser", proxyUser)
+            .putString("proxyPass", proxyPass)
+            .putString("proxyDomain", proxyDomain)
+            .putString("edges", edges)
+            .putString("frontNames", frontNames)
+            .commit()
     }
 
     companion object {
-        fun fromBundle(b: Bundle) = PsiphonConfig(b.getString("region", ""))
+        private const val FILE = "psiphon"
+
+        /** The three ways a session may pick its protocols. */
+        const val MODE_AUTO = "auto"
+        const val MODE_DIRECT = "direct"
+        const val MODE_CDN = "cdn"
+
+        /** The three states of the proxy setting. */
+        const val PROXY_OFF = "off"
+        const val PROXY_SYSTEM = "system"
+        const val PROXY_MANUAL = "manual"
+
+        /** What the page offers as protocol modes, in the order it shows them. */
+        val MODES = listOf(
+            MODE_AUTO to "خودکار (پیشنهادی)",
+            MODE_CDN to "CDN Fronting",
+            MODE_DIRECT to "اتصال مستقیم",
+        )
+
+        /** What the page offers as proxy states, in the order it shows them. */
+        val PROXIES = listOf(
+            PROXY_OFF to "خاموش",
+            PROXY_SYSTEM to "پراکسی سیستم",
+            PROXY_MANUAL to "پراکسی دستی",
+        )
+
+        fun load(ctx: Context): PsiphonConfig {
+            val p = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            return PsiphonConfig(
+                region = p.getString("region", "").orEmpty(),
+                mode = p.getString("mode", MODE_AUTO).orEmpty(),
+                proxy = p.getString("proxy", PROXY_OFF).orEmpty(),
+                proxyHost = p.getString("proxyHost", "").orEmpty(),
+                proxyPort = p.getString("proxyPort", "").orEmpty(),
+                proxyAuth = p.getBoolean("proxyAuth", false),
+                proxyUser = p.getString("proxyUser", "").orEmpty(),
+                proxyPass = p.getString("proxyPass", "").orEmpty(),
+                proxyDomain = p.getString("proxyDomain", "").orEmpty(),
+                edges = p.getString("edges", "{}").orEmpty(),
+                frontNames = p.getString("frontNames", "").orEmpty(),
+            )
+        }
+
+        fun fromBundle(b: Bundle) = PsiphonConfig(
+            region = b.getString("region", ""),
+            mode = b.getString("mode", MODE_AUTO),
+            proxy = b.getString("proxy", PROXY_OFF),
+            proxyHost = b.getString("proxyHost", ""),
+            proxyPort = b.getString("proxyPort", ""),
+            proxyAuth = b.getBoolean("proxyAuth", false),
+            proxyUser = b.getString("proxyUser", ""),
+            proxyPass = b.getString("proxyPass", ""),
+            proxyDomain = b.getString("proxyDomain", ""),
+            edges = b.getString("edges", "{}"),
+            frontNames = b.getString("frontNames", ""),
+        )
 
         /** Countries Psiphon has servers in (the exit choice). Fallback only — see [shippedRegions]. */
         val REGIONS = listOf(
@@ -26,7 +124,7 @@ data class PsiphonConfig(
         )
 
         /** What the shipped entry list really carries: how many servers per exit country, decoded once. */
-        data class Shipped(val servers: Int, val regions: List<Pair<String, Int>>)
+        data class Shipped(val servers: Int, val fronting: Int, val regions: List<Pair<String, Int>>)
 
         private var shippedCache: Shipped? = null
 
@@ -34,6 +132,7 @@ data class PsiphonConfig(
             shippedCache?.let { return it }
             val counts = LinkedHashMap<String, Int>()
             var servers = 0
+            var fronting = 0
             runCatching {
                 val text = ctx.assets.open("server_entries.txt").bufferedReader().use { it.readText() }
                 val region = Regex("\"region\":\"([A-Z]{2})\"")
@@ -42,11 +141,13 @@ data class PsiphonConfig(
                     val entry = unhex(token) ?: continue
                     val found = region.find(entry) ?: continue
                     servers++
+                    // Only an entry with a fronting provider can be reached through a CDN edge.
+                    if (entry.contains("frontingProviderID")) fronting++
                     val cc = found.groupValues[1]
                     counts[cc] = (counts[cc] ?: 0) + 1
                 }
             }
-            val out = Shipped(servers, counts.entries.sortedByDescending { it.value }.map { it.key to it.value })
+            val out = Shipped(servers, fronting, counts.entries.sortedByDescending { it.value }.map { it.key to it.value })
             shippedCache = out
             return out
         }
@@ -68,9 +169,8 @@ data class PsiphonConfig(
     }
 }
 
-/** The ordinary data folder; the clean-IP rung gets its own so replay cannot pin a stale answer onto it. */
+/** The ordinary data folder every rung shares. */
 private const val PSIPHON_DIR = "psiphon"
-private const val CLEAN_DIR = "psiphon-clean"
 
 private const val RSL_KEY = "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
 private const val ENTRY_KEY = "sHuUVTWaRyh5pZwy4UguSgkwmBe0EHtJJkoF5WrxmvA="
@@ -104,10 +204,6 @@ private fun urls(list: List<Triple<String, Int, Boolean>>) = JSONArray().apply {
  * The config every Psiphon start in this app shares: the shipped sponsor ids, the keys the entry
  * list is signed with, an alternate resolver the operator does not intercept, and Iran as the
  * device region (its tactics are downloaded when the region is known).
- *
- * [probe] is the clean-IP real test's variant: a test lasts seconds, so it fetches no server list —
- * a fetched list would bring in servers of other providers, and the address under test has to get
- * the credit alone.
  */
 internal fun psiphonBaseConfig(
     ctx: Context,
@@ -115,7 +211,6 @@ internal fun psiphonBaseConfig(
     dataDir: File,
     seconds: Int,
     region: String,
-    probe: Boolean = false,
 ): JSONObject = JSONObject().apply {
     put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
     put("SponsorId", "1111111111111111")
@@ -125,14 +220,10 @@ internal fun psiphonBaseConfig(
     put("ClientVersion", "1")
     put("TunnelProtocol", "")
     put("LocalSocksProxyPort", socksPort)
-    if (probe) {
-        put("DisableRemoteServerListFetcher", true)
-    } else {
-        put("RemoteServerListURLs", urls(REMOTE_LIST))
-        put("RemoteServerListDownloadFilename", File(ctx.filesDir, "psiphon_remote_server_list").absolutePath)
-        put("ObfuscatedServerListRootURLs", urls(OSL))
-        put("ObfuscatedServerListDownloadDirectory", File(ctx.filesDir, "psiphon_osl").apply { mkdirs() }.absolutePath)
-    }
+    put("RemoteServerListURLs", urls(REMOTE_LIST))
+    put("RemoteServerListDownloadFilename", File(ctx.filesDir, "psiphon_remote_server_list").absolutePath)
+    put("ObfuscatedServerListRootURLs", urls(OSL))
+    put("ObfuscatedServerListDownloadDirectory", File(ctx.filesDir, "psiphon_osl").apply { mkdirs() }.absolutePath)
     put("RemoteServerListSignaturePublicKey", RSL_KEY)
     put("ServerEntrySignaturePublicKey", ENTRY_KEY)
     put("ExchangeObfuscationKey", EXCHANGE_KEY)
@@ -171,6 +262,10 @@ class PsiphonCore(
     @Volatile private var attemptEnded = false
     /** A rung proved it carries: this, not the port, is what the TUN waits for. */
     @Volatile private var proved = false
+    /** The proxy URL every rung dials through, decided once when the session starts. */
+    @Volatile private var upstream: String? = null
+    /** The edge addresses the page was given, ready for `DNSResolverPreresolvedIPAddressCIDRs`. */
+    @Volatile private var edgeCidrs: JSONObject? = null
     private var driver: Thread? = null
 
     override val port = SOCKS_PORT
@@ -178,13 +273,45 @@ class PsiphonCore(
     override val alive: Boolean get() = driver?.isAlive == true && !stopping
 
     override fun start() {
-        val entries = runCatching {
+        val shipped = runCatching {
             ctx.assets.open("server_entries.txt").bufferedReader().use { it.readText().trim() }
         }.getOrDefault("")
+        startOverrides()
+        // An expert name list replaces the regex the shipped entries generate a fresh fronting
+        // name from, so the dial address — and with it the SNI — becomes the name the page holds.
+        val names = Fronting.names(cfg.frontNames)
+        val entries = if (names.isEmpty()) shipped else Fronting.rename(shipped, names)
+        if (names.isNotEmpty()) {
+            onLine("» ${names.size} نام fronting جایگزین نام‌های فهرست شد؛ امضای ورودی‌ها حذف شد")
+        }
         stopping = false
         connected = false
         proved = false
         driver = Thread({ drive(entries) }, "psiphon-driver").also { it.start() }
+    }
+
+    /** The two session-wide choices — proxy and edge addresses — resolved before the first rung. */
+    private fun startOverrides() {
+        upstream = if (cfg.proxy == PsiphonConfig.PROXY_OFF) {
+            null
+        } else {
+            val refused = ProxyUrl.refuse(cfg.proxy, cfg.proxyHost, cfg.proxyPort, cfg.proxyAuth, cfg.proxyUser)
+            if (refused != null) {
+                onLine("» پراکسی نادیده گرفته شد: $refused")
+                null
+            } else {
+                ProxyUrl.build(
+                    cfg.proxy, cfg.proxyHost, cfg.proxyPort,
+                    cfg.proxyAuth, cfg.proxyUser, cfg.proxyPass, cfg.proxyDomain,
+                ).also { onLine("» همهٔ اتصال‌های تونل از پراکسی ${cfg.proxyHost.ifEmpty { "سیستم" }} می‌گذرد") }
+            }
+        }
+        edgeCidrs = Fronting.preresolved(cfg.edges)
+        edgeCidrs?.let { c ->
+            var n = 0
+            for (key in c.keys()) n += c.getJSONArray(key).length()
+            if (n > 0) onLine("» $n آدرس لبهٔ CDN به هسته داده شد")
+        }
     }
 
     /** The TUN waits for a rung to prove it carries traffic — never for the port alone. */
@@ -256,54 +383,60 @@ class PsiphonCore(
         val fronted = JSONArray(FRONTED)
         val specs = ArrayList<Spec>()
 
-        // «آی‌پی تمیز» first, when this phone has found some: the same fronted path, dialled at
-        // edge addresses proved on this line instead of whatever the operator's DNS answers for
-        // Psiphon's fronting names. Official config, not a fork — the core is told the addresses
-        // through DNSResolverPreresolvedIPAddressCIDRs at probability 1.0. FRONTED-MEEK-OSSH alone:
-        // the HTTP variant dials port 80 (the scan measures 443) and QUIC never carried.
-        val cidrs: Map<String, List<String>> = runCatching { CleanIps.configCidrs(ctx) }.getOrNull() ?: emptyMap()
-        if (cidrs.isNotEmpty()) {
-            val n = cidrs.values.sumOf { it.size }
-            specs += Spec("آی‌پی تمیزِ اسکن‌شده ($n آدرس)", 45, true, dir = CLEAN_DIR) { c ->
-                c.put("InitialLimitTunnelProtocols", JSONArray(listOf("FRONTED-MEEK-OSSH")))
+        when (cfg.mode) {
+            // One road only, chosen on the page: the whole budget goes to it, and tactics stay off
+            // so a downloaded protocol order cannot widen the choice behind the user's back.
+            PsiphonConfig.MODE_CDN -> specs += Spec(
+                "فقط از راه CDN — همان راهی که آدرس Psiphon را فیلتر نمی‌کند", 60, true,
+            ) { c ->
+                c.put("InitialLimitTunnelProtocols", fronted)
                 c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
-                c.put("LimitTunnelProtocols", JSONArray(listOf("FRONTED-MEEK-OSSH")))
-                c.put(
-                    "DNSResolverPreresolvedIPAddressCIDRs",
-                    JSONObject().apply { cidrs.forEach { e -> put(e.key, JSONArray(e.value)) } },
-                )
-                c.put("DNSResolverPreresolvedIPAddressProbability", 1.0)
-                c.put("ConnectionWorkerPoolSize", 8)
+                c.put("LimitTunnelProtocols", fronted)
+                c.put("ConnectionWorkerPoolSize", 12)
+                // CDN paths are legitimately slower than a direct dial; without this Psiphon
+                // abandons them as if they were dead.
+                c.put("NetworkLatencyMultiplier", 2.0)
+                tacticsOff(c)
+            }
+            PsiphonConfig.MODE_DIRECT -> specs += Spec(
+                "فقط اتصال مستقیم — بدون CDN", 60, true,
+            ) { c ->
+                val direct = JSONArray(DIRECT)
+                c.put("InitialLimitTunnelProtocols", direct)
+                c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
+                c.put("LimitTunnelProtocols", direct)
+                c.put("ConnectionWorkerPoolSize", 12)
                 c.put("NetworkLatencyMultiplier", 1.5)
                 tacticsOff(c)
             }
-        }
-
-        specs += Spec("فقط از راه CDN (مقاوم‌ترین راه در برابر فیلتر)", 40, true) { c ->
-            c.put("InitialLimitTunnelProtocols", fronted)
-            c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
-            // A HARD limit as well as the initial preference, so the whole budget is spent on
-            // fronted candidates instead of lapsing back to the direct entries that are
-            // null-routed on this carrier.
-            c.put("LimitTunnelProtocols", fronted)
-            c.put("ConnectionWorkerPoolSize", 12)
-            // CDN paths are legitimately slower than a direct dial; without this Psiphon
-            // abandons them as if they were dead.
-            c.put("NetworkLatencyMultiplier", 2.0)
-            tacticsOff(c)
-        }
-        specs += Spec("اول CDN، بعد بقیهٔ راه‌ها", 50, true) { c ->
-            c.put("InitialLimitTunnelProtocols", fronted)
-            c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
-            c.put("ConnectionWorkerPoolSize", 12)
-            c.put("NetworkLatencyMultiplier", 1.5)
-            tacticsOff(c)
-        }
-        // The only rung with tactics on: Iran's own protocol order and padding, downloaded by
-        // Psiphon when it knows the device region.
-        specs += Spec("همهٔ راه‌ها با تاکتیک‌های ایران", 60, false) { c ->
-            c.put("ConnectionWorkerPoolSize", 12)
-            c.put("NetworkLatencyMultiplier", 1.5)
+            else -> {
+                specs += Spec("فقط از راه CDN (مقاوم‌ترین راه در برابر فیلتر)", 40, true) { c ->
+                    c.put("InitialLimitTunnelProtocols", fronted)
+                    c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
+                    // A HARD limit as well as the initial preference, so the whole budget is spent
+                    // on fronted candidates instead of lapsing back to the direct entries that are
+                    // null-routed on this carrier.
+                    c.put("LimitTunnelProtocols", fronted)
+                    c.put("ConnectionWorkerPoolSize", 12)
+                    // CDN paths are legitimately slower than a direct dial; without this Psiphon
+                    // abandons them as if they were dead.
+                    c.put("NetworkLatencyMultiplier", 2.0)
+                    tacticsOff(c)
+                }
+                specs += Spec("اول CDN، بعد بقیهٔ راه‌ها", 50, true) { c ->
+                    c.put("InitialLimitTunnelProtocols", fronted)
+                    c.put("InitialLimitTunnelProtocolsCandidateCount", 30)
+                    c.put("ConnectionWorkerPoolSize", 12)
+                    c.put("NetworkLatencyMultiplier", 1.5)
+                    tacticsOff(c)
+                }
+                // The only rung with tactics on: Iran's own protocol order and padding, downloaded
+                // by Psiphon when it knows the device region.
+                specs += Spec("همهٔ راه‌ها با تاکتیک‌های ایران", 60, false) { c ->
+                    c.put("ConnectionWorkerPoolSize", 12)
+                    c.put("NetworkLatencyMultiplier", 1.5)
+                }
+            }
         }
         return specs.mapIndexed { i, s -> Rung("راه ${i + 1}: ${s.desc}", s.seconds, s.keeps, s.dir, s.configure) }
     }
@@ -363,11 +496,19 @@ class PsiphonCore(
 
     private fun config(rung: Rung): String = psiphonBaseConfig(
         ctx, SOCKS_PORT, dataDir(rung.dir), rung.seconds,
-        // A country the user picked gets the clean rung and the two cheap ones. Pinning the whole
-        // session to a country with no reachable server buys nothing, so the last rung lets
-        // Psiphon choose.
+        // A country the user picked gets every rung but the last. Pinning the whole session to a
+        // country with no reachable server buys nothing, so the last rung lets Psiphon choose.
         if (rung.keepsCountry) cfg.region else "",
-    ).apply { rung.configure(this) }.toString()
+    ).apply {
+        rung.configure(this)
+        // The two choices that belong to every rung of this session.
+        upstream?.let { put("UpstreamProxyURL", it) }
+        edgeCidrs?.let {
+            put("DNSResolverPreresolvedIPAddressCIDRs", it)
+            // The addresses the page holds are the addresses to dial: no lottery over them.
+            put("DNSResolverPreresolvedIPAddressProbability", 1.0)
+        }
+    }.toString()
 
     private inner class Host(private val json: String) : PsiphonTunnel.HostService {
         override fun getContext(): Context = ctx
@@ -393,5 +534,15 @@ class PsiphonCore(
 
         /** The protocols that end on a CDN edge instead of a Psiphon address the carrier can block. */
         val FRONTED = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH", "FRONTED-MEEK-QUIC-OSSH")
+
+        /**
+         * The other side: protocols that dial a Psiphon address themselves, in the order this app
+         * tries them. Every one of them is a name this build of the core really knows — a name it
+         * did not would simply never match a server.
+         */
+        val DIRECT = listOf(
+            "TLS-OSSH", "OSSH", "UNFRONTED-MEEK-HTTPS-OSSH", "UNFRONTED-MEEK-OSSH",
+            "UNFRONTED-MEEK-SESSION-TICKET-OSSH", "SHADOWSOCKS-OSSH", "QUIC-OSSH", "SSH",
+        )
     }
 }

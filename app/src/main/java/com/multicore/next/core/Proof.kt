@@ -41,11 +41,8 @@ object Proof {
         }.getOrDefault(false)
     }
 
-    /**
-     * SOCKS5 CONNECT by domain name; true only when the proxy reports the connection made. Public
-     * because the clean-IP real test sends its measured request through the same handshake.
-     */
-    fun connectThrough(s: Socket, host: String, port: Int): Boolean {
+    /** SOCKS5 CONNECT by domain name; true only when the proxy reports the connection made. */
+    private fun connectThrough(s: Socket, host: String, port: Int): Boolean {
         val out = s.getOutputStream()
         val inp = s.getInputStream()
         out.write(byteArrayOf(0x05, 0x01, 0x00))

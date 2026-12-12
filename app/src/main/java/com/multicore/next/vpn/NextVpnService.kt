@@ -205,12 +205,12 @@ class NextVpnService : VpnService() {
 
     /**
      * How long a core may take to prove it carries traffic. Psiphon gets the whole ladder — up to
-     * four rungs, each with its own timeout — because giving up early there means giving up on a
-     * line where only a later way out works.
+     * three rungs in the automatic mode, each with its own timeout — because giving up early there
+     * means giving up on a line where only a later way out works.
      */
     private fun budget(kind: String) = when (kind) {
-        // Four rungs worst case (clean IPs, fronted, fronted-preferred, everything), each with its
-        // own budget and its 8 s of grace: 53 + 48 + 58 + 68.
+        // Worst case is the automatic ladder: three rungs, each with its own budget and its 8 s of
+        // grace — 48 + 58 + 68 = 174. A mode chosen on the page is a single 68 s rung.
         CoreKind.PSIPHON -> 240_000L
         CoreKind.LANTERN -> 90_000L
         // Aether's own probe used to be allowed ~2 minutes after the port opened; gating the TUN

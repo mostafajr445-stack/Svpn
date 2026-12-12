@@ -12,7 +12,7 @@ import com.multicore.next.core.MdnsConfig
 import com.multicore.next.vpn.VpnBus
 import kotlinx.coroutines.delay
 
-enum class CoreId { MASTERDNS, LANTERN, PSIPHON, AETHER, WINDSCRIBE }
+enum class CoreId { MASTERDNS, LANTERN, PSIPHON, AETHER }
 
 @Composable
 fun App(onConnect: (String, android.os.Bundle) -> Unit, onDisconnect: () -> Unit) {
@@ -24,7 +24,6 @@ fun App(onConnect: (String, android.os.Bundle) -> Unit, onDisconnect: () -> Unit
         CoreId.LANTERN.name -> LanternScreen(onBack = { open = null }, onConnect = { onConnect(CoreKind.LANTERN, android.os.Bundle()) }, onDisconnect = onDisconnect)
         CoreId.PSIPHON.name -> PsiphonScreen(onBack = { open = null }, onConnect = { onConnect(CoreKind.PSIPHON, it.toBundle()) }, onDisconnect = onDisconnect)
         CoreId.AETHER.name -> AetherScreen(onBack = { open = null }, onConnect = { onConnect(CoreKind.AETHER, it.toBundle()) }, onDisconnect = onDisconnect)
-        CoreId.WINDSCRIBE.name -> WindscribeScreen(onBack = { open = null }, onConnect = { onConnect(CoreKind.WINDSCRIBE, it) }, onDisconnect = onDisconnect)
         else -> HomeScreen(onOpen = { open = it.name }, onDisconnect = onDisconnect)
     }
 }

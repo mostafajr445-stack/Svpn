@@ -84,14 +84,25 @@ fun MasterDnsScreen(onBack: () -> Unit, onConnect: (MdnsConfig) -> Unit, onDisco
             }
 
             SectionLabel("Resolverها (هر خط یک آی‌پی)")
+            Text(
+                "کوئری‌های تونل از همین DNSها عبور می‌کنند (UDP/53 باید باز باشد)؛ " +
+                    "سلامت هرکدام در همین صفحه گزارش می‌شود.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
             OutlinedTextField(
                 value = cfg.resolvers, onValueChange = { edit(cfg.copy(resolvers = it)) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
                 textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
                 placeholder = { Text("23.216.53.1\n23.59.248.1") },
             )
+            val valid = cfg.resolverList().size
+            val bad = cfg.droppedResolvers()
             Text(
-                "${cfg.resolverList().size} resolver معتبر",
+                buildString {
+                    append("$valid resolver معتبر")
+                    if (bad > 0) append(" · $bad نامعتبر (نادیده گرفته شد)")
+                },
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
             )
 

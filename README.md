@@ -1,5 +1,5 @@
 # Svpn
 Clean rewrite of MultiCore: one VPN service, native cores driven through a local SOCKS5 port and tun2proxy.
 
-Cores: Psiphon, Aether, Master DNS, Lantern, Windscribe — one full build carries all five.
-Build: GitHub Actions → APK artifact. Lantern is built from source, see [native/lantern](native/lantern/README.md); the bundled Xray core is described in [native/xray](native/xray/README.md).
+Cores: Psiphon, Aether, Master DNS, Lantern — one full build carries all four.
+Build: GitHub Actions → APK artifact. Lantern is built from source, see [native/lantern](native/lantern/README.md).

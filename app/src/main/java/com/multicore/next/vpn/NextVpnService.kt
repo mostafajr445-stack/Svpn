@@ -23,8 +23,6 @@ import com.multicore.next.core.LanternCore
 import com.multicore.next.core.MasterDnsRunner
 import com.multicore.next.core.SocksCore
 import com.multicore.next.core.MdnsConfig
-import com.multicore.next.core.windscribe.WindscribeConfig
-import com.multicore.next.core.windscribe.WindscribeCore
 
 /**
  * The one VPN service. A core (today Master DNS) offers a local SOCKS5 port; the TUN is bridged to
@@ -98,20 +96,45 @@ class NextVpnService : VpnService() {
             val name = CoreKind.title(kind)
             val connectedNow = { if (live(gen) && status != Status.CONNECTED) set(Status.CONNECTED, "", 0, 0) }
             val exited = { code: Int -> if (live(gen)) shutdown(if (code == -1 && kind == CoreKind.PSIPHON) "اتصال Psiphon برقرار نشد" else "هستهٔ $name با کد $code بسته شد") }
+            val mdnsLast = java.util.concurrent.atomic.AtomicReference("")
             val r: SocksCore = when (kind) {
                 CoreKind.LANTERN -> LanternCore(this, onLine, onConnected = connectedNow, onExit = exited)
                 CoreKind.AETHER -> AetherCore(this, AetherConfig.fromBundle(cfg), onLine, onConnected = connectedNow, onExit = exited)
-                CoreKind.WINDSCRIBE -> WindscribeCore(this, WindscribeConfig.fromBundle(cfg), onLine, onConnected = connectedNow, onExit = exited)
                 CoreKind.PSIPHON -> PsiphonCore(this, PsiphonConfig.fromBundle(cfg), { fd -> protect(fd) }, onLine, onConnected = connectedNow, onExit = exited)
                 else -> {
                     val m = MdnsConfig.fromBundle(cfg)
                     m.problem()?.let { error(it) }
                     MasterDnsRunner(
-                        this, m, onLine,
+                        this, m,
+                        onLine = { line ->
+                            mdnsLast.set(line.take(200))
+                            onLine(line)
+                            if (live(gen) && status == Status.CONNECTING) {
+                                val reason = line.substringAfter("reason=", "").substringBefore("|").trim()
+                                val via = VIA.find(line)?.groupValues?.get(1)?.trim('[', ']')
+                                when {
+                                    reason.isNotEmpty() -> set(
+                                        Status.CONNECTING,
+                                        "resolver رد شد" + (via?.let { ": $it" } ?: "") + " · " + reasonFa(reason),
+                                        up, down,
+                                    )
+                                    line.contains("Accepted", ignoreCase = true) -> set(
+                                        Status.CONNECTING,
+                                        "resolver سالم شد" + (via?.let { ": $it" } ?: "") + "؛ آماده‌سازی مسیر…",
+                                        up, down,
+                                    )
+                                }
+                            }
+                        },
                         onResolvers = { u, d ->
                             if (live(gen)) {
                                 up = u; down = d
                                 if (u > 0 && status != Status.CONNECTED) set(Status.CONNECTED, "", u, d) else publishNow()
+                            }
+                        },
+                        onLoaded = { n ->
+                            if (live(gen) && status == Status.CONNECTING) {
+                                set(Status.CONNECTING, "$n resolver خوانده شد؛ آزمایش دسترسی…", up, down)
                             }
                         },
                         onExit = exited,
@@ -119,34 +142,34 @@ class NextVpnService : VpnService() {
                 }
             }
             runner = r
+            set(Status.CONNECTING, phase(kind), up, down)
             r.start()
             log("هسته اجرا شد · پورت محلی ${r.port}")
             // The TUN is built only after the core has PROVEN it carries traffic. Until that proof
             // the phone keeps its ordinary connection, so a core still looking for a way out never
             // strands every app inside a tunnel with nothing on the other end.
-            set(Status.CONNECTING, phase(kind), up, down)
-            if (!r.awaitListening(budget(kind))) error("هستهٔ $name تونل را آماده نکرد؛ دوباره وصل شوید.")
+            if (!r.awaitListening(budget(kind))) {
+                if (kind == CoreKind.MASTERDNS) {
+                    val last = mdnsLast.get()
+                    error(
+                        "Master DNS در ${budget(kind) / 1000} ثانیه به هیچ resolverی نرسید؛ " +
+                            "resolverها، دامنه و کلید سرور را بررسی کنید" +
+                            if (last.isNotBlank()) " · $last" else "",
+                    )
+                }
+                error("هستهٔ $name تونل را آماده نکرد؛ دوباره وصل شوید.")
+            }
             if (!live(gen)) return
             log("تونل ترافیک را حمل می‌کند؛ ساخت مسیر دستگاه")
 
-            // Our own process (the core's DNS traffic) must stay OUTSIDE the tunnel, or it loops.
-            // Windscribe hands out its own in-tunnel resolver and a 1280-byte interface; using
-            // them keeps DNS inside the session instead of leaking to a public resolver the
-            // provider may not expect.
-            val mtu = if (kind == CoreKind.WINDSCRIBE) 1280 else MTU
-            val dns = if (kind == CoreKind.WINDSCRIBE) {
-                cfg.getString("dns").orEmpty().ifBlank { "10.255.255.1" }
-            } else {
-                "1.1.1.1"
-            }
             val t = Builder()
                 .setSession("Svpn")
-                .setMtu(mtu)
+                .setMtu(MTU)
                 .addAddress("10.0.0.2", 32)
                 .addRoute("0.0.0.0", 0)
                 .addAddress("fd00:1:2:3:4:5:6:2", 128)
                 .addRoute("::", 0)
-                .addDnsServer(dns)
+                .addDnsServer("1.1.1.1")
                 .addDisallowedApplication(packageName)
                 .establish() ?: error("اندروید تونل VPN را نساخت (مجوز VPN داده شده؟)")
             tun = t
@@ -157,7 +180,7 @@ class NextVpnService : VpnService() {
             // pushing "connecting" back over it is what made a live session look like it regressed.
             if (status != Status.CONNECTED) set(Status.CONNECTING, phase(kind), up, down)
 
-            val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, mtu.toChar(), 0, 0)
+            val rc = Tun2proxy.run("socks5://127.0.0.1:${r.port}", t.fd, false, MTU.toChar(), 0, 0)
             log("tun2proxy تمام شد (کد $rc)")
             if (live(gen)) shutdown("تونل بسته شد (کد $rc)")
         } catch (e: Throwable) {
@@ -165,12 +188,18 @@ class NextVpnService : VpnService() {
         }
     }
 
+    /** The client's rejection reasons, in the language of the page. */
+    private fun reasonFa(reason: String): String = when {
+        reason.contains("upload", ignoreCase = true) -> "کاوش آپلود MTU ناموفق"
+        reason.contains("download", ignoreCase = true) -> "کاوش دانلود MTU ناموفق"
+        else -> reason
+    }
+
     /** What the user should be told the core is doing while it proves itself. */
     private fun phase(kind: String) = when (kind) {
         CoreKind.LANTERN -> "دریافت فهرست سرورها…"
         CoreKind.PSIPHON -> "پیدا کردن راه خروج از Psiphon…"
         CoreKind.AETHER -> "جست‌وجوی سرور WARP…"
-        CoreKind.WINDSCRIBE -> "آماده‌سازی WireGuard و مسیر عبور…"
         else -> "جست‌وجوی resolver سالم…"
     }
 
@@ -187,9 +216,10 @@ class NextVpnService : VpnService() {
         // Aether's own probe used to be allowed ~2 minutes after the port opened; gating the TUN
         // on it must not make a slow-but-working WARP handshake look like a failure.
         CoreKind.AETHER -> 120_000L
-        // WARP has to come up first (up to 90 s), then the WireGuard handshake and its proof.
-        CoreKind.WINDSCRIBE -> 200_000L
-        else -> 30_000L
+        // Master DNS must test every resolver/domain pair (2 s per MTU probe, then micro-burst,
+        // then a retry cycle). 30 s cut that off on real lines while the client was still working.
+        CoreKind.MASTERDNS -> 90_000L
+        else -> 60_000L
     }
 
     private fun shutdown(error: String) {
@@ -240,6 +270,7 @@ class NextVpnService : VpnService() {
         const val ACTION_STOP = "com.multicore.next.STOP"
         const val EXTRA_CFG = "cfg"
         const val EXTRA_CORE = "core"
+        private val VIA = Regex("(?i)\\bvia\\s+(\\[[0-9a-fA-F:.]+]|[0-9a-fA-F:.]+):(\\d{1,5})\\b")
         private const val CHANNEL = "vpn"
         private const val MTU = 1500
 

@@ -24,22 +24,41 @@ data class MdnsConfig(
         .filter { it.isNotEmpty() && DOMAIN.matches(it) }
         .distinct()
 
+    /**
+     * The resolvers the client will actually be handed. One per line, but commas and spaces also
+     * work. Accepts exactly what MasterDnsVPN itself accepts: `1.2.3.4`, `1.2.3.4:5353`,
+     * `192.168.0.0/24`, `192.168.0.0/24:5353`, `2001:db8::1`, and `[2001:db8::1]:53`.
+     */
     fun resolverList(): List<String> {
         val out = LinkedHashSet<String>()
         for (line in resolvers.lineSequence()) {
             val body = line.substringBefore('#').trim()
             for (tok in body.split(Regex("[,;\\s]+"))) {
-                if (tok.isNotEmpty() && (IPV4.matches(tok) || (tok.contains(':') && IPV6.matches(tok)))) out += tok
+                parseResolver(tok)?.let { out += it }
             }
         }
         return out.toList()
+    }
+
+    /** Non-empty tokens we could not read as a resolver, so the page can say they were skipped. */
+    fun droppedResolvers(): Int {
+        var n = 0
+        for (line in resolvers.lineSequence()) {
+            val body = line.substringBefore('#').trim()
+            for (tok in body.split(Regex("[,;\\s]+"))) {
+                if (tok.isNotEmpty() && parseResolver(tok) == null) n++
+            }
+        }
+        return n
     }
 
     /** Why a session cannot start, or null. */
     fun problem(): String? = when {
         domainList().isEmpty() -> "دامنهٔ سرور را وارد کنید."
         method != 0 && key.isBlank() -> "کلید رمزنگاری را وارد کنید (باید با کلید سرور یکی باشد)."
-        resolverList().isEmpty() -> "فهرست resolverها خالی است."
+        resolverList().isEmpty() ->
+            if (resolvers.isBlank()) "فهرست resolverها خالی است."
+            else "هیچ resolver معتبری نیست؛ هر خط یک آی‌پی مثل 8.8.8.8 یا 1.1.1.1:53."
         else -> null
     }
 
@@ -91,8 +110,59 @@ data class MdnsConfig(
     companion object {
         private const val FILE = "masterdns"
         private val DOMAIN = Regex("^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$")
-        private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2}|:\\d{1,5})?$")
-        private val IPV6 = Regex("^\\[?[0-9a-fA-F:.]+]?(:\\d{1,5})?$")
+
+        /** The token as the client should see it, or null when it is not a usable resolver. */
+        private fun parseResolver(tok: String): String? {
+            val t = tok.trim()
+            if (t.isEmpty()) return null
+            // A bare address or subnet (IPv4, IPv4/len, IPv6, IPv6/len): no port.
+            if (isBare(t)) return t
+            // [IPv6]:port and [IPv6/len]:port.
+            if (t.startsWith("[")) {
+                val end = t.indexOf(']')
+                if (end <= 1) return null
+                val host = t.substring(1, end)
+                val tail = t.substring(end + 1)
+                if (!isV6(host) || !tail.startsWith(":")) return null
+                val p = tail.substring(1).toIntOrNull() ?: return null
+                return if (p in 1..65535) "[$host]:$p" else null
+            }
+            // host:port, where host is IPv4 or an IPv4 subnet (a bare IPv6 parsed above).
+            val i = t.lastIndexOf(':')
+            if (i <= 0) return null
+            val host = t.substring(0, i)
+            val p = t.substring(i + 1).toIntOrNull() ?: return null
+            if (p !in 1..65535 || !(isV4(host) || isV4Prefix(host))) return null
+            return "$host:$p"
+        }
+
+        private fun isBare(s: String): Boolean =
+            isV4(s) || isV4Prefix(s) || (s.contains(':') && isV6(s))
+
+        private fun isV4(s: String): Boolean {
+            val p = s.split('.')
+            return p.size == 4 && p.all { it.isNotEmpty() && it.length <= 3 && it.all(Char::isDigit) && it.toInt() in 0..255 }
+        }
+
+        private fun isV4Prefix(s: String): Boolean {
+            val i = s.indexOf('/')
+            if (i <= 0) return false
+            val bits = s.substring(i + 1).toIntOrNull() ?: return false
+            return bits in 0..32 && isV4(s.substring(0, i))
+        }
+
+        /** Enough IPv6 checking to keep garbage out; the client validates the rest. */
+        private fun isV6(s: String): Boolean {
+            val slash = s.indexOf('/')
+            val host = if (slash < 0) s else s.substring(0, slash)
+            if (slash >= 0 && (s.substring(slash + 1).toIntOrNull() ?: -1) !in 0..128) return false
+            if (!host.contains(':') || host.contains(":::")) return false
+            val compressed = host.contains("::")
+            if (compressed && host.split("::").size > 2) return false
+            val groups = host.split(':').filter { it.isNotEmpty() }
+            if (groups.any { g -> g.length > 4 || !g.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' } }) return false
+            return if (compressed) groups.size <= 7 else groups.size == 8
+        }
 
         val OPTIONS = listOf(
             Opt("RESOLVER_BALANCING_STRATEGY", "2", Opt.Kind.INT),

@@ -18,6 +18,7 @@ class MasterDnsRunner(
     private val cfg: MdnsConfig,
     private val onLine: (String) -> Unit,
     private val onResolvers: (up: Int, down: Int) -> Unit,
+    private val onLoaded: (Int) -> Unit,
     private val onExit: (Int) -> Unit,
 ) : SocksCore {
     @Volatile private var proc: Process? = null
@@ -41,6 +42,8 @@ class MasterDnsRunner(
         if (port < 0 || dns < 0) error("پورت آزاد برای پروکسی محلی پیدا نشد.")
         val dir = File(ctx.filesDir, "masterdns")
         val (toml, res) = cfg.copy(socksPort = port).writeFiles(dir, dns)
+        val chosen = cfg.resolverList()
+        onLine("resolverهای ورودی (${chosen.size}): ${chosen.take(10).joinToString(", ")}${if (chosen.size > 10) " …" else ""}")
         val tmp = File(ctx.cacheDir, "mdns-tmp").apply { mkdirs() }
         val cmd = listOf(
             bin.absolutePath,
@@ -87,7 +90,7 @@ class MasterDnsRunner(
                 while (true) {
                     val raw = r.readLine() ?: break
                     val line = ANSI.replace(raw, "").trim().replace(cfg.key.ifBlank { "\u0000" }, "***")
-                    if (line.isNotEmpty()) { onLine(line.take(400)); track(line) }
+                    if (line.isNotEmpty()) { track(line); onLine(line.take(400)) }
                 }
             }
         }
@@ -95,8 +98,24 @@ class MasterDnsRunner(
         if (!stopping) onExit(code)
     }
 
-    /** "Resolver IP (DOMAIN) ... UP MTU" / "... DOWN MTU": counts the resolvers that passed. */
+    /** Counts the resolvers the client accepted or rejected. Handles both log formats:
+     *  `Resolver 1.2.3.4 (domain) ... UP MTU` and the current
+     *  `✅ Accepted ... via 1.2.3.4:53` / `❌ Rejected ... via 1.2.3.4:53`. */
     private fun track(line: String) {
+        LOADED.find(line)?.let { m -> onLoaded(m.groupValues[1].toIntOrNull() ?: 0); return }
+        val via = VIA.find(line)?.groupValues?.get(1)?.trim('[', ']')
+        if (via != null) {
+            val accepted = line.contains("accepted", ignoreCase = true)
+            val rejected = line.contains("rejected", ignoreCase = true)
+            if (accepted || rejected) {
+                val (u, d) = synchronized(this) {
+                    if (accepted) { downs.remove(via); ups.add(via) } else { ups.remove(via); downs.add(via) }
+                    ups.size to downs.size
+                }
+                onResolvers(u, d)
+            }
+            return
+        }
         val r = RESOLVER.find(line) ?: return
         val st = MTU.find(line)?.groupValues?.get(1)?.uppercase() ?: return
         val k = r.groupValues[1] + "|" + r.groupValues[2]
@@ -123,6 +142,8 @@ class MasterDnsRunner(
     private companion object {
         const val LIB = "libmasterdns.so"
         val ANSI = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
+        val LOADED = Regex("(?i)Loaded Resolvers:\\s*(\\d+)")
+        val VIA = Regex("(?i)\\bvia\\s+(\\[[0-9a-fA-F:.]+]|[0-9a-fA-F:.]+):(\\d{1,5})\\b")
         val RESOLVER = Regex("(?i)resolver\\s+(\\S+)\\s+\\(([^)]*)\\)")
         val MTU = Regex("(?i)\\b(UP|DOWN)\\s+MTU")
     }

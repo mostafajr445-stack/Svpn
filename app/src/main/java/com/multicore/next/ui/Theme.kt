@@ -20,7 +20,6 @@ object Tones {
     val Aether = Tone(Color(0xFFDFE7F7), Color(0xFF0A2A66), Color(0xFF0B3D91))
     val Lantern = Tone(Color(0xFFD8F0E1), Color(0xFF0A5228), Color(0xFF009639))
     val MasterDns = Tone(Color(0xFFFDE8D4), Color(0xFF7A3A05), Color(0xFFF58220))
-    val Windscribe = Tone(Color(0xFFDCEFFA), Color(0xFF063A57), Color(0xFF00A3E0))
     val Roadmap = Tone(Color(0xFFEDEEF0), Color(0xFF3A4048), Color(0xFF8A9099))
     val Error = Tone(Color(0xFFFBE0DE), Color(0xFF7E1611), Color(0xFFC62828))
 
